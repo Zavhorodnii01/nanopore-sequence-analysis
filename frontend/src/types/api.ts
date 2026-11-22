@@ -1,0 +1,301 @@
+/**
+ * Hand-written mirror of docs/API_CONTRACT.md (version 1.0).
+ *
+ * One interface per response body. Nothing here may be invented: every field
+ * below appears in the contract. Fields typed as `T | null` are documented as
+ * nullable by the contract, or are absent for entities that have not been
+ * analysed yet (see README.md, "Contract mapping").
+ *
+ * Note on nomenclature (docs/AUDIT_FINDINGS.md F9): abundance is
+ * `reads_per_kb_per_gb` - reads per kilobase of reference gene per gigabase
+ * sequenced. TPM is an RNA-seq transcript measure and is deliberately absent
+ * from the API and from this file.
+ */
+
+/** `GET /api/health` -> `status` field values seen in the contract. */
+export type RiskLevel = 'Low' | 'Medium' | 'High' | 'Critical';
+
+export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+export type JobStage =
+  | 'read_statistics'
+  | 'assembly'
+  | 'alignment_virulence'
+  | 'alignment_amr'
+  | 'classification'
+  | 'report'
+  | 'done';
+
+/** Sequence format detected from file *content* by the backend, not from the extension. */
+export type SourceFormat = 'fasta' | 'fastq';
+
+/** `type` query parameter of `GET /api/samples/{sample_id}/hits`. */
+export type HitType = 'virulence' | 'amr';
+
+/** Reference database a functional category originates from. */
+export type CategorySource = 'VFDB' | 'CARD';
+
+/** `format` query parameter of `GET /api/samples/{sample_id}/report`. */
+export type ReportFormat = 'html' | 'json';
+
+/** Error envelope: `{"detail": "<message>"}`. */
+export interface ApiErrorBody {
+  readonly detail: string;
+}
+
+/** One entry of `reference_databases` in `GET /api/health`. */
+export interface ReferenceDatabaseStatus {
+  readonly records: number;
+  readonly loaded: boolean;
+}
+
+/** `GET /api/health` */
+export interface HealthResponse {
+  readonly status: string;
+  readonly version: string;
+  readonly database: string;
+  /** Version string per external binary, or `null` when the binary is absent. */
+  readonly tools: Readonly<Record<string, string | null>>;
+  readonly reference_databases: Readonly<Record<string, ReferenceDatabaseStatus>>;
+}
+
+/** One element of `GET /api/samples`. */
+export interface Sample {
+  readonly id: number;
+  readonly sample_name: string;
+  readonly file_path: string;
+  readonly source_format: SourceFormat;
+  readonly total_reads: number;
+  readonly total_bases: number;
+  readonly mean_read_length: number;
+  readonly n50: number;
+  readonly mean_gc_content: number;
+  /** ISO-8601 UTC. */
+  readonly created_at: string;
+  /** `null` until the sample has been classified. */
+  readonly risk_level: RiskLevel | null;
+}
+
+/** `provenance` block of `GET /api/samples/{sample_id}` (see docs/DATA_PROVENANCE.md). */
+export interface SampleProvenance {
+  readonly database: string;
+  readonly accession: string;
+  readonly organism: string;
+  readonly platform: string;
+  /** ISO-8601 date the record was retrieved from the public archive. */
+  readonly retrieved_on: string;
+  readonly citation: string;
+}
+
+/** `hit_counts` block of `GET /api/samples/{sample_id}`. */
+export interface SampleHitCounts {
+  readonly virulence: number;
+  readonly amr: number;
+}
+
+/** `GET /api/samples/{sample_id}` and the `201` body of `POST /api/samples/upload`. */
+export interface SampleDetailResponse extends Sample {
+  readonly hit_counts: SampleHitCounts;
+  /** `null` for user-uploaded samples with no archive provenance. */
+  readonly provenance: SampleProvenance | null;
+}
+
+/** Optional preprocessing before reference screening. */
+export type Assembler = 'none' | 'flye' | 'unicycler';
+
+/** Request body of `POST /api/samples/{sample_id}/analyse`; every field optional. */
+export interface AnalyseRequest {
+  readonly tool?: string;
+  readonly assembler?: Assembler;
+  readonly min_identity?: number;
+  readonly min_coverage?: number;
+  readonly run_virulence?: boolean;
+  readonly run_amr?: boolean;
+}
+
+/** `202` body of `POST /api/samples/{sample_id}/analyse`. */
+export interface AnalyseAccepted {
+  readonly job_id: string;
+  readonly sample_id: number;
+  readonly status: JobStatus;
+}
+
+/** `GET /api/jobs/{job_id}` */
+export interface JobState {
+  readonly job_id: string;
+  readonly sample_id: number;
+  readonly status: JobStatus;
+  readonly stage: JobStage;
+  /** 0.0 - 1.0. */
+  readonly progress: number;
+  readonly started_at: string | null;
+  readonly finished_at: string | null;
+  readonly error: string | null;
+}
+
+/**
+ * One element of `categories` in `GET /api/samples/{sample_id}/classification`.
+ * `vfc_id` is a VFDB curated category id (VFC0001 ... VFC0346) for virulence
+ * categories and `null` for CARD/AMR categories.
+ */
+export interface CategoryAbundance {
+  readonly category: string;
+  readonly source: CategorySource;
+  readonly vfc_id: string | null;
+  readonly gene_count: number;
+  readonly read_count: number;
+  /** Reads per kilobase of reference gene per gigabase sequenced. Not TPM. */
+  readonly reads_per_kb_per_gb: number;
+}
+
+/**
+ * One element of `genes` in `GET /api/samples/{sample_id}/classification`.
+ * For AMR genes `aro_accession`, `drug_classes` and `resistance_mechanism` come
+ * from the CARD Antibiotic Resistance Ontology; for virulence genes they are
+ * `null` / empty.
+ */
+export interface GeneCall {
+  readonly gene_id: string;
+  readonly gene_name: string;
+  readonly product: string;
+  readonly category: string;
+  /** Reference database the call came from. */
+  readonly source: CategorySource;
+  readonly organism: string;
+  /** Percent identity of the alignment. */
+  readonly identity: number;
+  /** Fraction (percent) of the *reference gene* covered - the detection-relevant coverage. */
+  readonly gene_coverage: number;
+  readonly read_count: number;
+  readonly reads_per_kb_per_gb: number;
+  readonly aro_accession: string | null;
+  readonly drug_classes: readonly string[];
+  readonly resistance_mechanism: string | null;
+}
+
+/**
+ * Whether the sample is raw reads or assembled sequence. Reported by the backend
+ * (`utils/input_kind.py`) because it decides whether abundance can be interpreted at
+ * all: an assembly aligns once per reference gene irrespective of copy number.
+ */
+export type InputKind = 'reads' | 'assembly' | 'unknown';
+
+/** `GET /api/samples/{sample_id}/classification` */
+export interface ClassificationResponse {
+  readonly sample_id: number;
+  readonly risk_level: RiskLevel;
+  /** Clamped to 0-100. When `risk_score_saturated` is true this is a floor, not a measurement. */
+  readonly risk_score: number;
+  /** Raw weighted sum before clamping; equals `risk_score` when not saturated. */
+  readonly risk_score_unclamped: number;
+  /**
+   * True when the category profile exceeded the top of the scale. Saturated scores
+   * must not be compared or ranked against one another (docs/AUDIT_FINDINGS.md F34).
+   */
+  readonly risk_score_saturated: boolean;
+  readonly risk_rationale: readonly string[];
+  /**
+   * Detected virulence category -> gene count, ordered by descending count. Part of
+   * the score's audit trail: these are the contributions the score is built from.
+   */
+  readonly virulence_categories: Readonly<Record<string, number>>;
+  /** Drug class -> resistance gene count, from the Antibiotic Resistance Ontology. */
+  readonly drug_classes: Readonly<Record<string, number>>;
+  /**
+   * Drug classes among `drug_classes` that the risk model treats as last-line
+   * (carbapenem, colistin, and similar). Flagged separately because resistance here
+   * carries different clinical weight from resistance to a first-line agent.
+   */
+  readonly last_line_drug_classes: readonly string[];
+  /** Stated limits qualifying the score; always non-empty. Render them, do not hide them. */
+  readonly caveats: readonly string[];
+  readonly input_kind: InputKind;
+  /** `false` for assemblies: abundance columns must be suppressed, not displayed. */
+  readonly abundance_interpretable: boolean;
+  readonly categories: readonly CategoryAbundance[];
+  readonly genes: readonly GeneCall[];
+}
+
+/** One element of `items` in `GET /api/samples/{sample_id}/hits`. */
+export interface AlignmentHit {
+  readonly query_id: string;
+  readonly reference_id: string;
+  readonly gene_name: string;
+  readonly identity: number;
+  /** Fraction of the reference gene covered by the alignment. */
+  readonly gene_coverage: number;
+  /**
+   * Fraction of the *query* covered. Near zero by design for genome-scale
+   * queries (a 2.9 Mb contig against a 1 kb gene); it is not a quality defect.
+   */
+  readonly query_coverage: number;
+  readonly alignment_length: number;
+  readonly evalue: number;
+  readonly bitscore: number;
+  readonly category: string;
+}
+
+/** `GET /api/samples/{sample_id}/hits?type=&limit=&offset=` */
+export interface HitPage {
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+  readonly items: readonly AlignmentHit[];
+}
+
+/** One element of `samples` in `GET /api/compare`. */
+export interface CompareSampleRef {
+  readonly id: number;
+  readonly name: string;
+  /** Decided by `nanopore_pipeline/utils/input_kind.py` from read-length statistics. */
+  readonly input_kind: InputKind;
+}
+
+/**
+ * One element of `categories` in `GET /api/compare`. `values` is positional and
+ * parallel to `samples`. `log2_fold_change` is `null` when either value is 0.
+ */
+export interface CompareCategory {
+  readonly category: string;
+  /** reads/kb/Gb for [sample A, sample B]. Only quantitative when
+   *  `CompareResponse.abundance_comparable` is true. */
+  readonly values: readonly number[];
+  /** Distinct genes detected per category for [sample A, sample B]. Always meaningful,
+   *  including for assembled input, so this is what to plot when abundance is not. */
+  readonly gene_counts: readonly number[];
+  readonly log2_fold_change: number | null;
+  /** Which sample(s) the category was detected in. Derived from row presence, not
+   *  abundance, so it stays correct when abundance is null or uninterpretable. */
+  readonly present_in: 'both' | 'a_only' | 'b_only';
+}
+
+/** `GET /api/compare?sample_ids=1,2` */
+export interface CompareResponse {
+  readonly samples: readonly CompareSampleRef[];
+  readonly categories: readonly CompareCategory[];
+  /**
+   * True only when BOTH samples are read-level input. `values` are reads/kb/Gb, so a
+   * comparison involving an assembled sample compares a reference-gene-length artefact
+   * against a depth measurement (F25). When false, do NOT present fold changes as
+   * quantitative — show shared/unique gene presence instead.
+   */
+  readonly abundance_comparable: boolean;
+  /** Present only when `abundance_comparable` is false. Render it; do not drop it. */
+  readonly caveat?: string;
+}
+
+/** `GET /api/reference/aro/{aro_accession}` */
+export interface AroTerm {
+  readonly aro_accession: string;
+  readonly aro_name: string;
+  readonly definition: string;
+  readonly drug_classes: readonly string[];
+  readonly resistance_mechanism: string | null;
+}
+
+/**
+ * `GET /api/samples/{sample_id}/report?format=json`.
+ * The contract states this returns "the same data the HTML is built from" but
+ * does not specify a schema, so it is typed as `unknown` rather than invented.
+ */
+export type ReportJson = unknown;

@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+.idea/
+.DS_Store
+.env
+*.db
+*.db-*
+/data/
+/output/
+node_modules/
+dist/
+coverage/
+
+*.log

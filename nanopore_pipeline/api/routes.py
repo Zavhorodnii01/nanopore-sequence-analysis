@@ -733,6 +733,7 @@ async def upload_sample(request: Request) -> SampleDetailOut:
 class StorageOut(BaseModel):
     samples_dir: str
     max_upload_bytes: int
+    ena_max_download_bytes: int
     disk_free_reserve_bytes: int
     free_disk_bytes: int
     # Leftover hidden .part files (a server stopped mid-transfer); not removed

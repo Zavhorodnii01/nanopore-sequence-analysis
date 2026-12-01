@@ -204,8 +204,8 @@ CATEGORY_DIFFICULTY: dict[str, str] = {
 # now reads per kb of reference gene per Gb sequenced, computed in
 # alignment/hit_filtering.py, which needs no per-sample scaling constant.
 
-# ── Input storage limits (website upload) ─────────────────────
-# Read files are written to SAMPLES_DIR and stay there, so every upload
+# ── Input storage limits (website upload and ENA import) ─────────────────────
+# Read files are written to SAMPLES_DIR and stay there, so every upload or import
 # consumes server disk. The limits below replace an earlier fixed 500 MB cap that
 # had no stated basis and rejected ordinary Nanopore runs: the project's own D1
 # run (ENA DRR198813, one MinION run of one isolate) is 8,087,181,406 bytes as
@@ -226,9 +226,34 @@ def _env_bytes(name: str, default: int) -> int:
 
 GIB = 1024 ** 3
 MAX_UPLOAD_BYTES = _env_bytes("NANOPORE_MAX_UPLOAD_BYTES", 64 * GIB)
+ENA_MAX_DOWNLOAD_BYTES = _env_bytes("NANOPORE_ENA_MAX_DOWNLOAD_BYTES", 64 * GIB)
 # Free space that must remain on the samples disk after a file is written, so an
 # upload cannot fill the disk the database, results and assemblies also live on.
 DISK_FREE_RESERVE_BYTES = _env_bytes("NANOPORE_DISK_FREE_RESERVE_BYTES", 5 * GIB)
+
+# ── ENA import (public reads by run accession) ────────────────────────────────
+# Only these fixed official endpoints are contacted. A user may paste an ENA browser
+# link, but the link is parsed for the run accession and never requested itself.
+ENA_PORTAL_FILEREPORT_URL = "https://www.ebi.ac.uk/ena/portal/api/filereport"
+ENA_BROWSER_HOST = "www.ebi.ac.uk"
+# Hosts the read files may be downloaded from, including after redirects. ENA's
+# filereport lists fastq_ftp paths on ftp.sra.ebi.ac.uk, which also serves HTTPS.
+ENA_ALLOWED_FILE_HOSTS = tuple(
+    h.strip().lower()
+    for h in os.getenv("NANOPORE_ENA_ALLOWED_FILE_HOSTS", "ftp.sra.ebi.ac.uk").split(",")
+    if h.strip()
+)
+# The pipeline's thresholds were set for Nanopore reads, so other platforms are
+# refused unless explicitly allowed (comma-separated ENA instrument_platform values).
+ENA_ALLOWED_PLATFORMS = tuple(
+    p.strip().upper()
+    for p in os.getenv("NANOPORE_ENA_ALLOWED_PLATFORMS", "OXFORD_NANOPORE").split(",")
+    if p.strip()
+)
+ENA_MAX_REDIRECTS = 3
+ENA_METADATA_TIMEOUT_S = 30.0
+ENA_DOWNLOAD_READ_TIMEOUT_S = 120.0     # per network read, not for the whole file
+ENA_IMPORTS_SUBDIR = "ena"              # imported runs go to SAMPLES_DIR / "ena"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 LOG_LEVEL = os.getenv("NANOPORE_LOG_LEVEL", "INFO")

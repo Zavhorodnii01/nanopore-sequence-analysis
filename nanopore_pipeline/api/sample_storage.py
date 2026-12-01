@@ -1,6 +1,7 @@
-"""Safe storage of incoming read files (website upload).
+"""Safe storage of incoming read files (website upload and ENA import).
 
-Adding a sample ends in these steps, collected here in one place:
+Both ways of adding a sample end in the same few steps, collected here so they
+cannot drift apart:
 
 1. check the size limit and the free disk space before writing;
 2. write into a hidden, uniquely named ``.part`` file in the destination folder
@@ -105,6 +106,7 @@ def storage_summary() -> dict[str, Any]:
     return {
         "samples_dir": str(root),
         "max_upload_bytes": settings.MAX_UPLOAD_BYTES,
+        "ena_max_download_bytes": settings.ENA_MAX_DOWNLOAD_BYTES,
         "disk_free_reserve_bytes": settings.DISK_FREE_RESERVE_BYTES,
         "free_disk_bytes": free_bytes(root),
         "partial_files": len(parts),

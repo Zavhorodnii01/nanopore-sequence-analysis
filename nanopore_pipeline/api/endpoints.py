@@ -48,9 +48,11 @@ app = FastAPI(
 from fastapi.middleware.cors import CORSMiddleware        # noqa: E402
 from fastapi.staticfiles import StaticFiles               # noqa: E402
 
+from nanopore_pipeline.api.ena_import import router as ena_router  # noqa: E402
 from nanopore_pipeline.api.routes import router as contract_router  # noqa: E402
 
 app.include_router(contract_router)
+app.include_router(ena_router)  # ENA run import, /api/ena/* (api/ena_import.py)
 
 # The Vite dev server runs on 5173; a built bundle served from this process is
 # same-origin and needs no CORS at all. Origins are listed explicitly rather than

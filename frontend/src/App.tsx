@@ -6,6 +6,7 @@ import { HealthBanner } from './components/HealthBanner';
 import { SampleDetail } from './components/SampleDetail';
 import { SampleList } from './components/SampleList';
 import { UploadPanel } from './components/UploadPanel';
+import { EnaImportPanel } from './components/EnaImportPanel';
 import { useAsyncResource } from './hooks/useAsyncResource';
 import type { HealthResponse, Sample, SampleDetailResponse } from './types/api';
 
@@ -101,7 +102,7 @@ export function App(): ReactElement {
           {!sidebarOpen ? <button type="button" className="btn" aria-controls="samples-sidebar" aria-expanded="false" onClick={() => setSidebarOpen(true)}>Show samples</button> : null}
           {health.error !== null ? <HealthBanner health={health} /> : null}
           {health.error === null ? <HealthBanner health={health} /> : null}
-          {page === 'upload' ? <UploadPanel onUploaded={handleUploaded} /> : null}
+          {page === 'upload' ? <><UploadPanel onUploaded={handleUploaded} /><EnaImportPanel onImported={selectSample} /></> : null}
           {page === 'sample' ? <SampleDetail sampleId={selectedId} onAnalysisComplete={handleAnalysisComplete} onSelectResult={selectSample} /> : null}
           {page === 'compare' ? <ComparePanel sampleIds={comparisonIds} onClear={clearComparison} /> : null}
         </div>

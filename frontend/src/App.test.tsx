@@ -16,6 +16,7 @@ it('opens a separate upload page and keeps it visible when the sidebar is hidden
   expect(screen.queryByRole('heading', { name: 'Upload sample' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '+ Upload sample' }));
   expect(screen.getByRole('heading', { name: 'Upload sample' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Import public ENA reads' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Hide samples' }));
   expect(screen.queryByRole('complementary', { name: 'Samples sidebar' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Upload sample' })).toBeInTheDocument();

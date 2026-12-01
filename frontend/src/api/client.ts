@@ -35,6 +35,28 @@ export interface StorageInfo {
   readonly disk_free_reserve_bytes: number;
 }
 
+export interface EnaPreview {
+  readonly accession: string;
+  readonly metadata: { readonly scientific_name: string | null; readonly instrument_platform: string | null };
+  readonly file_name: string | null;
+  readonly file_bytes: number | null;
+  readonly problems: string[];
+  readonly existing_samples: { readonly id: number; readonly sample_name: string }[];
+  readonly importable: boolean;
+  readonly fits_on_disk: boolean | null;
+  readonly within_limit: boolean | null;
+}
+
+export interface EnaImport {
+  readonly import_id: string;
+  readonly accession: string;
+  readonly status: string;
+  readonly bytes_done: number;
+  readonly bytes_total: number;
+  readonly error: string | null;
+  readonly sample_id: number | null;
+}
+
 interface RequestOptions {
   readonly signal?: AbortSignal;
   readonly method?: 'GET' | 'POST';
@@ -163,6 +185,22 @@ export function validateUploadFile(file: File): ValidationError | null {
 
 export function getStorageInfo(): Promise<StorageInfo> {
   return request<StorageInfo>('/storage');
+}
+
+export function previewEna(source: string): Promise<EnaPreview> {
+  return request<EnaPreview>(`/ena/preview?${new URLSearchParams({ source }).toString()}`);
+}
+
+export function startEna(source: string, allowDuplicate: boolean): Promise<EnaImport> {
+  return request<EnaImport>('/ena/imports', { method: 'POST', jsonBody: { source, allow_duplicate: allowDuplicate } });
+}
+
+export function getEnaImport(id: string): Promise<EnaImport> {
+  return request<EnaImport>(`/ena/imports/${encodeURIComponent(id)}`);
+}
+
+export function cancelEnaImport(id: string): Promise<EnaImport> {
+  return request<EnaImport>(`/ena/imports/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
 }
 
 /** `POST /api/samples/upload` (multipart/form-data, field `file`) */

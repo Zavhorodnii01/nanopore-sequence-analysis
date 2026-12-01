@@ -144,7 +144,7 @@ a {
 .app__version {
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-soft);
   background: var(--panel-alt);
   border: 1px solid var(--rule);
@@ -198,6 +198,7 @@ a {
 .panel__header {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--rule);
@@ -214,7 +215,10 @@ a {
 .panel__title--sample {
   font-family: var(--mono);
   font-size: 15px;
-  word-break: break-all;
+  /* keep a readable name on one line and move the badge below it on a narrow screen;
+     only a name longer than the line is broken (any character) */
+  flex: 1 1 16em;
+  overflow-wrap: anywhere;
 }
 
 h3.panel__title {
@@ -506,7 +510,7 @@ input[type='checkbox'] {
   border: 1px solid transparent;
   border-radius: 999px;
   padding: 2px 9px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -742,7 +746,7 @@ table.data td.id {
   border-radius: 999px;
   padding: 0 7px;
   margin: 0 4px 3px 0;
-  font-size: 11px;
+  font-size: 12px;
   background: var(--panel-alt);
   color: var(--ink-soft);
   white-space: nowrap;
@@ -919,7 +923,7 @@ table.data td.id {
 }
 
 .job__status {
-  font-size: 11px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   font-weight: 700;
@@ -942,7 +946,7 @@ table.data td.id {
 .job__id {
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-faint);
 }
 
@@ -979,7 +983,7 @@ table.data td.id {
 }
 
 .job__stage {
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 2px 9px;
   border: 1px solid var(--rule);
   border-radius: 999px;
@@ -1110,7 +1114,7 @@ table.data td.id {
 }
 
 .aro__label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -1171,7 +1175,7 @@ table.data td.id {
 
 .dropzone__hint {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-faint);
   margin-top: 8px;
 }
@@ -1231,7 +1235,7 @@ table.data td.id {
 
 .health__value {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink);
 }
 

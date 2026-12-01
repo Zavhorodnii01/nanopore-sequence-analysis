@@ -5,7 +5,7 @@ Generates publication-quality charts for pathogenicity profiles:
   - Comparative heatmaps (sample vs. sample)
   - Fold-change plots on ``reads_per_kb_per_gb``, the length- and depth-normalised
     measure that replaced TPM (docs/AUDIT_FINDINGS.md F9)
-  - Risk-level summary dashboards
+  - Composite-score summary dashboards
 Uses Plotly for interactive charts and Matplotlib/Seaborn for static exports.
 """
 
@@ -253,18 +253,22 @@ class PathogenicityReporter:
         fig = make_subplots(
             rows=1, cols=2,
             specs=[[{"type": "indicator"}, {"type": "table"}]],
-            subplot_titles=("Sample risk score", "Evidence by category"),
+            subplot_titles=("Sample composite score", "Evidence by category"),
             column_widths=[0.32, 0.68],
         )
 
         score = getattr(risk, "risk_score", 0.0)
         band = getattr(risk, "risk_level", "Low")
+        # The band is written as in the thesis and the web interface ("Composite score:
+        # critical"). A score that hit the cap of 100 is labelled as capped, so that
+        # "100 / 100" is not read as a measurement (risk_model.RiskAssessment.raw_score).
+        capped = getattr(risk, "raw_score", 0.0) > 100.0
         fig.add_trace(
             go.Indicator(
                 mode="gauge+number",
                 value=score,
-                number={"suffix": "/100"},
-                title={"text": f"<b>{band}</b>"},
+                number={"suffix": " / 100, capped" if capped else " / 100"},
+                title={"text": f"<b>Composite score: {band.lower()}</b>"},
                 gauge={
                     "axis": {"range": [0, 100]},
                     "bar": {"color": RISK_COLOURS.get(band, "#999")},
@@ -308,7 +312,7 @@ class PathogenicityReporter:
                           f"<br><br><b>Limitations</b><br>{caveats}")
 
         fig.update_layout(
-            title=f"Risk assessment: {sample_name}",
+            title=f"Composite score assessment: {sample_name}",
             height=560 + (120 if annotation else 0),
             margin=dict(b=140 if annotation else 60),
             annotations=list(fig.layout.annotations) + ([dict(

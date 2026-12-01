@@ -148,7 +148,7 @@ export function CategoryChart({
           <CartesianGrid stroke="#eceef2" horizontal={false} />
           <XAxis
             type="number"
-            tick={{ fontSize: 11.5, fill: '#6b7280' }}
+            tick={{ fontSize: 12, fill: '#6b7280' }}
             stroke="#d1d5db"
             tickLine={false}
             label={{

@@ -10,7 +10,7 @@ import {
 } from '../test/fixtures';
 
 /**
- * The scientific property under test: the risk score is an additive sum clamped to
+ * The scientific property under test: the composite score is an additive sum capped at
  * [0, 100], but the attainable sum is 165. Any sample detecting the high-weight
  * virulence categories therefore reaches the ceiling, and two saturated samples with
  * different underlying sums both report 100 (F34). Presenting that ceiling as a plain
@@ -52,6 +52,13 @@ describe('SampleDetail', () => {
     mockGetJob.mockResolvedValue(jobFixture);
   });
 
+  describe('alignment defaults', () => {
+    it('defaults the minimum identity to 70 %, the value used in the thesis (BLAST_MIN_IDENTITY)', () => {
+      render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
+      expect(screen.getByRole('spinbutton', { name: 'Min identity %' })).toHaveValue(70);
+    });
+  });
+
   describe('assembly selection', () => {
     it.each(['none', 'flye', 'unicycler'])('sends the selected %s assembly choice', async (assembler) => {
       const user = userEvent.setup();
@@ -66,7 +73,7 @@ describe('SampleDetail', () => {
         expect(mockStartAnalysis).toHaveBeenCalledWith(1, {
           tool: 'blastn',
           assembler,
-          min_identity: 80,
+          min_identity: 70,
           min_coverage: 60,
           run_virulence: true,
           run_amr: true,
@@ -135,9 +142,11 @@ describe('SampleDetail', () => {
 
     it('marks the score as a lower bound rather than a measurement', async () => {
       render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
-      const score = await screen.findByText(/\/ 100/);
-      expect(score.textContent).toContain('\u2265');
-      expect(score.textContent).toMatch(/saturated/i);
+      await screen.findByText(/lower bound/i);
+      const score = document.querySelector('.risk-summary__title') as HTMLElement;
+      expect(score.textContent).not.toContain('\u2265');
+      expect(score.textContent).toContain('Composite score: critical');
+      expect(score.textContent).toMatch(/100 \/ 100, capped/);
       expect(score.textContent).toMatch(/lower bound/i);
     });
 

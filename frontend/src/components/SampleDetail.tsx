@@ -19,7 +19,7 @@ import { ErrorNotice } from './ErrorNotice';
 import { GeneTable } from './GeneTable';
 import { JobProgress } from './JobProgress';
 import { LoadingBlock } from './LoadingBlock';
-import { RiskBadge } from './RiskBadge';
+import { LEVEL_WORDS, RiskBadge } from './RiskBadge';
 
 export interface SampleDetailProps {
   /** `null` renders a prompt to pick a sample rather than an empty panel. */
@@ -51,7 +51,7 @@ export function SampleDetail({ sampleId, onAnalysisComplete }: SampleDetailProps
   const [params, setParams] = useState<Required<AnalyseRequest>>({
     tool: 'blastn',
     assembler: 'none',
-    min_identity: 80,
+    min_identity: 70,
     min_coverage: 60,
     run_virulence: true,
     run_amr: true,
@@ -411,11 +411,10 @@ export function SampleDetail({ sampleId, onAnalysisComplete }: SampleDetailProps
                   className={`risk-summary risk-summary--${classification.data.risk_level.toLowerCase()}`}
                 >
                   <p className="risk-summary__title">
-                    Risk {classification.data.risk_level} (score{' '}
-                    {classification.data.risk_score_saturated ? '\u2265' : ''}
-                    {formatNumber(classification.data.risk_score, 1)} / 100
+                    Composite score: {LEVEL_WORDS[classification.data.risk_level]} (
+                    {formatNumber(classification.data.risk_score, classification.data.risk_score_saturated ? 0 : 1)} / 100
                     {classification.data.risk_score_saturated
-                      ? ', scale saturated \u2014 lower bound'
+                      ? ', capped \u2014 lower bound'
                       : ''}
                     )
                   </p>

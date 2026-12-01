@@ -246,11 +246,11 @@ def assess_risk(
     if raw_score > 100.0:
         rationale.append(
             f"Score saturated: contributions summed to {raw_score:.0f} and were "
-            f"clamped to 100. Samples above the ceiling are not distinguishable "
+            f"capped at 100. Samples above the ceiling are not distinguishable "
             f"from one another by this score."
         )
         caveats.append(
-            f"This sample saturates the risk scale (unclamped sum {raw_score:.0f} "
+            f"This sample saturates the score scale (uncapped sum {raw_score:.0f} "
             f"of a possible 165). The banded verdict is therefore a floor, not a "
             f"ranking: a more heavily armed isolate would receive the same 100."
         )

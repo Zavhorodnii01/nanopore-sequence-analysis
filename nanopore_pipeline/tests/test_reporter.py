@@ -294,6 +294,32 @@ class TestReportingStepWiring:
         assert self._run("unknown", profiles, tmp_path)["bar"] is False
 
 
+class TestCompositeScoreWording:
+    """The dashboard uses the thesis wording ("Composite score: critical"), not "risk"."""
+
+    def test_band_is_written_after_composite_score(self, reporter, profiles):
+        from types import SimpleNamespace
+
+        risk = SimpleNamespace(risk_score=87.0, risk_level="Critical",
+                               rationale=[], caveats=[])
+        fig = reporter.plot_risk_dashboard(profiles, "sample", save_html=False, risk=risk)
+        assert fig.data[0].value == 87.0
+        assert "Composite score: critical" in fig.data[0].title.text
+        assert fig.layout.title.text == "Composite score assessment: sample"
+        assert "risk" not in fig.layout.title.text.lower()
+        assert [a.text for a in fig.layout.annotations[:2]] == [
+            "Sample composite score", "Evidence by category"]
+        assert fig.data[0].number.suffix == " / 100"
+
+    def test_capped_score_is_labelled_as_capped(self, reporter, profiles):
+        from types import SimpleNamespace
+
+        risk = SimpleNamespace(risk_score=100.0, risk_level="Critical", raw_score=140.0,
+                               rationale=[], caveats=[])
+        fig = reporter.plot_risk_dashboard(profiles, "sample", save_html=False, risk=risk)
+        assert fig.data[0].number.suffix == " / 100, capped"
+
+
 class TestFileEmission:
     def test_chart_written_where_promised(self, reporter, profiles, tmp_path):
         reporter.plot_category_bar(profiles, "sampleX", save_html=True)

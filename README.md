@@ -69,7 +69,7 @@ The tests use temporary files and mocked HTTP. They never contact ENA and do not
 
 `nanopore_pipeline/plm/` and the scripts `run_plm_experiment.py` and `run_plm_round2.py` hold an experiment that scores predicted proteins with protein language model embeddings (ESM) and a re-trained pLM4VF classifier, and compares the scores with the BLAST hits against VFDB. It is separate from the web application and is not imported by it. It needs the extra packages in `requirements-plm.txt` (PyTorch, fair-esm, Pyrodigal and several classifiers). The scripts under `kaggle/` run the GPU parts on Kaggle: `kaggle/plm_run.py` and `kaggle/round2/plm_round2.py` for the embeddings and `kaggle/phase2/run_phase2.py` for the second-phase evaluation. The Kaggle scripts expect their inputs in a Kaggle dataset and take their paths from the Kaggle environment. The repository contains no data, model weights or experiment outputs.
 
-`kaggle/phase2/run_phase2.py` also imports `run_assembler_comparison`, `run_gene_recovery` and `run_abricate_check`, which are not part of this repository, so that script can be read here but not run from this repository alone.
+`kaggle/phase2/run_phase2.py` also uses the evaluation scripts `run_assembler_comparison.py`, `run_gene_recovery.py` and `run_abricate_check.py` in the repository root.
 
 ## Repository layout
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Literal
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Query
 from fastapi.responses import HTMLResponse
@@ -202,7 +202,7 @@ async def run_pipeline(
     name: str,
     file: UploadFile = File(...),
     description: str = "",
-    tool: str = Query("blastn", enum=["blastn", "diamond"]),
+    tool: Literal["blastn", "diamond"] = Query("blastn"),
     skip_vf: bool = False,
     skip_amr: bool = False,
     perform_assembly: bool = False,
@@ -344,8 +344,8 @@ def _guard_legacy_staged_result(sample) -> None:
 @app.post("/align", tags=["alignment"])
 async def align_sample(
     sample_name: str,
-    db_type: str = Query("VF", enum=["VF", "AMR"]),
-    tool: str = Query("blastn", enum=["blastn", "diamond"]),
+    db_type: Literal["VF", "AMR"] = Query("VF"),
+    tool: Literal["blastn", "diamond"] = Query("blastn"),
     blast_db_path: str = "",
 ):
     db = _get_db()

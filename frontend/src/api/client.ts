@@ -8,6 +8,8 @@ import type {
   AnalyseAccepted,
   AnalyseRequest,
   AroTerm,
+  AssemblyPreview,
+  AssemblyDecision,
   ClassificationResponse,
   CompareResponse,
   HealthResponse,
@@ -17,6 +19,7 @@ import type {
   ReportFormat,
   ReportJson,
   Sample,
+  SampleComposition,
   SampleDetailResponse,
 } from '../types/api';
 
@@ -26,8 +29,11 @@ export const API_BASE = '/api';
 /** `POST /api/samples/upload` accepts these, optionally with a trailing `.gz`. */
 export const ACCEPTED_UPLOAD_EXTENSIONS = ['.fasta', '.fa', '.fna', '.fastq', '.fq'] as const;
 
-/** Contract limit for `POST /api/samples/upload`: 500 MB. */
-export const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
+export interface StorageInfo {
+  readonly max_upload_bytes: number;
+  readonly free_disk_bytes: number;
+  readonly disk_free_reserve_bytes: number;
+}
 
 interface RequestOptions {
   readonly signal?: AbortSignal;
@@ -152,12 +158,11 @@ export function validateUploadFile(file: File): ValidationError | null {
         `${ACCEPTED_UPLOAD_EXTENSIONS.join(', ')}, optionally gzipped (.gz).`,
     );
   }
-  if (file.size > MAX_UPLOAD_BYTES) {
-    return new ValidationError(
-      `"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(1)} MB; the API limit is 500 MB.`,
-    );
-  }
   return null;
+}
+
+export function getStorageInfo(): Promise<StorageInfo> {
+  return request<StorageInfo>('/storage');
 }
 
 /** `POST /api/samples/upload` (multipart/form-data, field `file`) */
@@ -186,6 +191,26 @@ export function startAnalysis(
     jsonBody: body,
     signal,
   });
+}
+
+/**
+ * `GET /api/samples/{sample_id}/assembly-decision`: what `assembler: 'auto'` would choose,
+ * without starting anything. `genomeSizeBp` only for a single isolate.
+ */
+export function getAssemblyDecision(
+  sampleId: number,
+  composition: SampleComposition,
+  genomeSizeBp: number | null,
+  signal?: AbortSignal,
+): Promise<AssemblyPreview> {
+  const query = new URLSearchParams({ sample_composition: composition });
+  if (genomeSizeBp !== null) {
+    query.set('genome_size_bp', String(genomeSizeBp));
+  }
+  return request<AssemblyPreview>(
+    `/samples/${String(sampleId)}/assembly-decision?${query.toString()}`,
+    { signal },
+  );
 }
 
 /** `GET /api/jobs/{job_id}` */
@@ -239,4 +264,58 @@ export function getReportJson(sampleId: number, signal?: AbortSignal): Promise<R
 /** Absolute-ish URL for `GET /api/samples/{sample_id}/report`, for links and new tabs. */
 export function reportUrl(sampleId: number, format: ReportFormat): string {
   return `${API_BASE}/samples/${String(sampleId)}/report?format=${format}`;
+}
+
+/** An independent, ordered analysis workflow. State exists until the server restarts. */
+export interface WorkflowState {
+  readonly workflow_id: string;
+  readonly sample_id: number;
+  readonly status: 'idle' | 'running' | 'failed';
+  readonly stage: 'statistics' | 'assembly' | 'alignment' | null;
+  readonly error: string | null;
+  readonly statistics: {
+    readonly total_records: number;
+    readonly total_bases: number;
+    readonly mean_length: number;
+    readonly n50: number;
+    readonly mean_gc_content: number;
+    readonly detected_format: string;
+    readonly mean_quality: number | null;
+  } | null;
+  readonly assembly: AssemblyDecision | null;
+  readonly alignment: {
+    readonly result_sample_id: number;
+    readonly searched: string;
+    readonly virulence_hits: number | null;
+    readonly amr_hits: number | null;
+    readonly report_path: string | null;
+    readonly notice?: string | null;
+  } | null;
+}
+
+/** `resultName` is the optional display name of the result sample; without it the server names it. */
+export function createWorkflow(sampleId: number, resultName?: string, signal?: AbortSignal): Promise<WorkflowState> {
+  return request(`/samples/${String(sampleId)}/workflows`, {
+    method: 'POST', jsonBody: resultName === undefined ? {} : { result_name: resultName }, signal });
+}
+
+export function getWorkflow(id: string, signal?: AbortSignal): Promise<WorkflowState> {
+  return request(`/workflows/${encodeURIComponent(id)}`, { signal });
+}
+
+export function startWorkflowStage(id: string, stage: 'statistics' | 'assembly' | 'alignment',
+                                   body: object, signal?: AbortSignal): Promise<WorkflowState> {
+  return request(`/workflows/${encodeURIComponent(id)}/${stage}`, { method: 'POST', jsonBody: body, signal });
+}
+
+export function runWorkflow(id: string, body: object, signal?: AbortSignal): Promise<WorkflowState> {
+  return request(`/workflows/${encodeURIComponent(id)}/run`, { method: 'POST', jsonBody: body, signal });
+}
+
+export function getWorkflowAssemblyDecision(id: string, composition: SampleComposition,
+                                            genomeSizeBp: number | null,
+                                            signal?: AbortSignal): Promise<AssemblyPreview> {
+  const query = new URLSearchParams({ sample_composition: composition });
+  if (genomeSizeBp !== null) query.set('genome_size_bp', String(genomeSizeBp));
+  return request(`/workflows/${encodeURIComponent(id)}/assembly-decision?${query.toString()}`, { signal });
 }

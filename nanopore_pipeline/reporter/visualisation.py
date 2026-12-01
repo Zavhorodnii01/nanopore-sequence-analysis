@@ -23,6 +23,9 @@ from config import settings
 from nanopore_pipeline.classifier.pathogenicity import CategoryProfile
 from nanopore_pipeline.utils.logging_config import setup_logging
 
+# File written per sample by export_assembly_decision and read by the API.
+ASSEMBLY_DECISION_SUFFIX = "_assembly_decision.json"
+
 logger = setup_logging("reporter.visualisation")
 
 # Sample-level risk bands, matching risk_model.band_for_score. The previous palette
@@ -238,8 +241,13 @@ class PathogenicityReporter:
         sample_name: str,
         save_html: bool = True,
         risk=None,
+        assembly_decision: Optional[dict] = None,
+        abundance_interpretable: bool = True,
     ) -> go.Figure:
         """Sample-level risk gauge plus the evidence table behind it.
+
+        ``assembly_decision`` (assembly.selector.decision_record) adds a line saying
+        which assembler ran and why, so the report states what was searched.
 
         This replaces a pie chart of "how many categories fall in each risk tier",
         which was not a meaningful quantity: risk is assessed once per sample from
@@ -257,8 +265,8 @@ class PathogenicityReporter:
             column_widths=[0.32, 0.68],
         )
 
-        score = getattr(risk, "risk_score", 0.0)
-        band = getattr(risk, "risk_level", "Low")
+        score = getattr(risk, "risk_score", None)
+        band = getattr(risk, "risk_level", "Not available")
         # The band is written as in the thesis and the web interface ("Composite score:
         # critical"). A score that hit the cap of 100 is labelled as capped, so that
         # "100 / 100" is not read as a measurement (risk_model.RiskAssessment.raw_score).
@@ -296,7 +304,8 @@ class PathogenicityReporter:
                     [p.hit_count for p in profiles],
                     [f"{p.mean_identity:.1f}" for p in profiles],
                     [f"{p.mean_gene_coverage:.1f}" for p in profiles],
-                    [f"{p.reads_per_kb_per_gb:.2f}" for p in profiles],
+                    [f"{p.reads_per_kb_per_gb:.2f}" if abundance_interpretable
+                     else "Not interpretable" for p in profiles],
                 ]),
             ),
             row=1, col=2,
@@ -310,6 +319,21 @@ class PathogenicityReporter:
             caveats = "<br>".join(f"• {c}" for c in getattr(risk, "caveats", []))
             annotation = (f"<b>Why this score</b><br>{reasons or '• no evidence above threshold'}"
                           f"<br><br><b>Limitations</b><br>{caveats}")
+        if assembly_decision is not None:
+            from nanopore_pipeline.assembly.selector import summarise_decision
+            # Plotly annotations do not wrap, so break the line at about 150 characters.
+            words, lines, line = summarise_decision(assembly_decision).split(), [], ""
+            for word in words:
+                if line and len(line) + len(word) > 150:
+                    lines.append(line)
+                    line = ""
+                line = f"{line} {word}".strip()
+            lines.append(line)
+            annotation = "<br>".join(lines) + (f"<br><br>{annotation}" if annotation else "")
+        if not abundance_interpretable:
+            annotation += ("<br><br>Abundance cannot be interpreted for this searched input. "
+                           "If assembled, genes absent from the assembly may still be present "
+                           "in the sample.")
 
         fig.update_layout(
             title=f"Composite score assessment: {sample_name}",
@@ -1226,6 +1250,7 @@ function applyFilters() {{
         profiles: list[CategoryProfile],
         sample_name: str,
         abundance_interpretable: bool = True,
+        assembly_decision: Optional[dict] = None,
     ) -> Path:
         # The abundance fields below are emitted whatever the input kind, because a
         # consumer may legitimately want the raw counts. `abundance_interpretable`
@@ -1237,6 +1262,9 @@ function applyFilters() {{
         data = {
             "sample": sample_name,
             "abundance_interpretable": abundance_interpretable,
+            # Which assembler ran and why (assembly.selector.decision_record); None for
+            # callers that do not pass it.
+            "assembly": assembly_decision,
             "categories": [
                 {
                     "category": p.category,
@@ -1260,4 +1288,17 @@ function applyFilters() {{
         with open(out, "w") as fh:
             json.dump(data, fh, indent=2)
         logger.info("Exported JSON -> %s", out)
+        return out
+
+    def export_assembly_decision(self, decision: dict, sample_name: str) -> Path:
+        """Write the run's assembly decision next to the other results.
+
+        A separate file, not a database column: the samples table has no column for it
+        and the project has no automatic migration. It is written even when no gene is
+        detected, so the sample page can always say what was searched.
+        """
+        out = self.output_dir / f"{sample_name}{ASSEMBLY_DECISION_SUFFIX}"
+        with open(out, "w") as fh:
+            json.dump(decision, fh, indent=2)
+        logger.info("Exported assembly decision -> %s", out)
         return out

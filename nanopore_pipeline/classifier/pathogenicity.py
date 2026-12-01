@@ -185,7 +185,7 @@ class PathogenicityClassifier:
 
     # ── Classification ───────────────────────────────────────────────────────
 
-    def classify_sample(self, sample_id: int) -> SampleClassification:
+    def classify_sample(self, sample_id: int, *, persist: bool = True) -> SampleClassification:
         """Classify one sample and persist the result.
 
         A sample with no alignment hits is a *negative result*, not a missing one:
@@ -219,7 +219,8 @@ class PathogenicityClassifier:
                     input_kind=classify_input(sample.total_reads,
                                               sample.mean_read_length, sample.n50),
                 )
-                self._store_classifications(session, sample_id, [], risk)
+                if persist:
+                    self._store_classifications(session, sample_id, [], risk)
                 return SampleClassification(
                     sample_id=sample_id, profiles=[], risk=risk,
                     input_kind=classify_input(sample.total_reads,
@@ -363,7 +364,8 @@ class PathogenicityClassifier:
                 input_kind=input_kind,
             )
 
-            self._store_classifications(session, sample_id, profiles, risk)
+            if persist:
+                self._store_classifications(session, sample_id, profiles, risk)
             logger.info("Classified sample_id=%d: %d categories, risk=%s (%.1f)",
                         sample_id, len(profiles), risk.risk_level, risk.risk_score)
             return SampleClassification(sample_id=sample_id, profiles=profiles,

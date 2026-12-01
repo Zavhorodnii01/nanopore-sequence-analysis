@@ -41,6 +41,10 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(endpoints, "_classifier", None, raising=False)
     monkeypatch.setattr(endpoints, "_aligner", None, raising=False)
     monkeypatch.setattr(endpoints, "_reporter", None, raising=False)
+    # Uploads must land in a temporary folder, never in the real data/samples
+    # (this fixture previously left data/samples/mislabelled.fasta behind).
+    from config import settings
+    monkeypatch.setattr(settings, "SAMPLES_DIR", tmp_path / "samples")
 
     fasta = tmp_path / "sample_a.fasta"
     fasta.write_text(">r1\nACGTACGTACGTACGTACGT\n")

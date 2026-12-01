@@ -1,4 +1,5 @@
 import type {
+  AssemblyPreview,
   ClassificationResponse,
   CompareResponse,
   GeneCall,
@@ -209,7 +210,7 @@ export const assemblyClassificationFixture: ClassificationResponse = {
 
 /**
  * A sample whose weighted category sum exceeded the top of the scale. The API
- * clamps `risk_score` to 100 and sets `risk_score_saturated`; the unclamped sum is
+ * caps `risk_score` at 100 and sets `risk_score_saturated`; the unclamped sum is
  * retained so clients can state that the verdict is a floor
  * (docs/AUDIT_FINDINGS.md F34). Values match sample 5 of the shipped database.
  */
@@ -220,7 +221,52 @@ export const saturatedClassificationFixture: ClassificationResponse = {
   risk_score_unclamped: 140,
   risk_score_saturated: true,
   caveats: [
-    'This sample saturates the risk scale (unclamped sum 140 of a possible 165). The banded verdict is therefore a floor, not a ranking: a more heavily armed isolate would receive the same 100.',
+    'This sample saturates the score scale (uncapped sum 140 of a possible 165). The banded verdict is therefore a floor, not a ranking: a more heavily armed isolate would receive the same 100.',
     ...classificationFixture.caveats,
   ],
+};
+
+/** Wording of the server's `AUTO_THRESHOLD_BASIS` (config/settings.py). */
+const thresholdBasis =
+  'Provisional research thresholds. Set from one real-read coverage titration of one ' +
+  'E. coli O157:H7 Sakai run (DRR198813), one run per coverage level, with the cut-offs ' +
+  'placed between tested levels (5x/8x and 20x/30x). Not validated on other species, read ' +
+  'chemistries or clinical samples, and not a clinical decision.';
+
+/** `GET .../assembly-decision` for a single isolate at ~15x: Flye in isolate mode. */
+export const autoFlyePreviewFixture: AssemblyPreview = {
+  requested: 'auto',
+  selected: 'flye',
+  decided_by: 'automatic',
+  sample_composition: 'single_isolate',
+  genome_size_bp: 5_000_000,
+  estimated_coverage: 15.2,
+  assembler_input_bases: 76_000_000,
+  min_read_length: 1000,
+  reason: 'estimated coverage 15.2x is between the provisional 10x and 25x cut-offs',
+  thresholds: { min_assembly_coverage: 10, unicycler_min_coverage: 25 },
+  provisional: true,
+  threshold_basis: thresholdBasis,
+  flye_mode: 'isolate',
+  flye_genome_size: '5.0m',
+  outcome: null,
+  selected_tool_available: true,
+  total_bases: 80_000_000,
+  total_reads: 9000,
+};
+
+/** `GET .../assembly-decision` for a mixed or unknown sample: no assembly. */
+export const mixedPreviewFixture: AssemblyPreview = {
+  ...autoFlyePreviewFixture,
+  selected: 'none',
+  sample_composition: 'mixed_or_unknown',
+  genome_size_bp: null,
+  estimated_coverage: null,
+  reason:
+    'genome size unknown (sample declared mixed or of unknown composition), so the coverage ' +
+    'of a single genome cannot be estimated and the automatic rule does not assemble; the raw ' +
+    'reads are searched. This is a conservative default, not evidence that assembly would fail',
+  flye_mode: null,
+  flye_genome_size: null,
+  selected_tool_available: null,
 };

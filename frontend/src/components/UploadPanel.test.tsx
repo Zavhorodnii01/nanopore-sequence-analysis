@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type * as ClientModule from '../api/client';
 import { UploadPanel } from './UploadPanel';
 import { jsonResponse, sampleDetailFixture } from '../test/fixtures';
+
+vi.mock('../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof ClientModule>();
+  return { ...actual, getStorageInfo: async () => ({ max_upload_bytes: 64 * 1024 ** 3 }) };
+});
 
 function makeFile(name: string, contents = '>read1\nACGT\n'): File {
   return new File([contents], name, { type: 'text/plain' });

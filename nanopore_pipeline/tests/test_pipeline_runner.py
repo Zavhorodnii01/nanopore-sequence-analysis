@@ -14,6 +14,20 @@ from nanopore_pipeline.pipeline.config import PipelineConfig, Stage
 from nanopore_pipeline.pipeline_runner import PipelineRunner
 
 
+@pytest.fixture(autouse=True)
+def _results_in_tmp(tmp_path: Path, monkeypatch):
+    """Keep report files out of data/results.
+
+    A full run writes `<sample>_assembly_decision.json` even when nothing is detected, so
+    without this every run here would leave files in the real results directory.
+    """
+    from config import settings
+    from nanopore_pipeline.reporter import visualisation
+    monkeypatch.setattr(visualisation.PathogenicityReporter.__init__, "__defaults__",
+                        (tmp_path,))
+    monkeypatch.setattr(settings, "RESULTS_DIR", tmp_path)
+
+
 @pytest.fixture
 def db_url(tmp_path: Path) -> str:
     return f"sqlite:///{tmp_path / 'test_runner.db'}"

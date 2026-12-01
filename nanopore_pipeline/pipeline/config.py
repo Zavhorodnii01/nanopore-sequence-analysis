@@ -58,6 +58,13 @@ class PipelineConfig:
     # Expected genome size, needed by assembler="auto" to estimate coverage. None means
     # unknown (e.g. a mixed sample); "auto" then aligns the raw reads.
     genome_size_bp: Optional[int] = None
+    # What the user declared for assembler="auto" ("single_isolate" or
+    # "mixed_or_unknown"); recorded in the decision so the report states it.
+    sample_composition: Optional[str] = None
+    # The assembler the caller already showed the user for assembler="auto" (the website
+    # previews the decision before the job starts). AssemblyStep recomputes the decision
+    # from the reads it parsed and refuses to run a different assembler.
+    expected_auto_assembler: Optional[str] = None
 
     # ── Alignment (Stage.ALIGNMENT) ──────────────────────────────────────
     alignment_tool: str = "blastn"
@@ -83,6 +90,11 @@ class PipelineConfig:
             raise ValueError("sample_name must not be empty")
         if self.genome_size_bp is not None and self.genome_size_bp <= 0:
             raise ValueError(f"genome_size_bp must be positive, got {self.genome_size_bp!r}")
+        if self.expected_auto_assembler is not None and (
+                self.assembler != "auto"
+                or self.expected_auto_assembler not in ("none", "flye", "unicycler")):
+            raise ValueError("expected_auto_assembler needs assembler='auto' and one of "
+                             f"none/flye/unicycler, got {self.expected_auto_assembler!r}")
         for name in ("min_identity", "min_gene_coverage"):
             value = getattr(self, name)
             if value is not None and not 0.0 <= value <= 100.0:

@@ -43,12 +43,18 @@ As above plus `{"hit_counts": {"virulence": 412, "amr": 37}, "provenance": {...}
 
 ### `POST /api/samples/upload` (multipart/form-data)
 Field `file`. Accepts `.fasta/.fa/.fna/.fastq/.fq`, optionally `.gz`.
-Max 500 MB. Format is detected from **content**, not extension.
+The default limit is 64 GiB, configurable with `NANOPORE_MAX_UPLOAD_BYTES`.
+`GET /api/storage` reports the current limit and free disk space. The server
+reserves disk space (`NANOPORE_DISK_FREE_RESERVE_BYTES`, default 5 GiB).
+Format is detected from **content**, not extension. The upload is streamed and
+registered only after transfer, under a unique name. Read statistics are computed
+during analysis.
 Returns `201` with the `GET /api/samples/{id}` body.
-Errors: `415` if the content is neither FASTA nor FASTQ; `413` if oversized.
+Errors: `415` if the content is neither FASTA nor FASTQ; `413` if oversized;
+`507` if insufficient disk space; `422` for incomplete multipart uploads.
 
 ### `POST /api/samples/{sample_id}/analyse`
-Body: `{"tool": "blastn", "min_identity": 80.0, "min_coverage": 60.0,
+Body: `{"tool": "blastn", "min_identity": 70.0, "min_coverage": 60.0,
         "run_virulence": true, "run_amr": true, "assembler": "none"}` (all optional).
 `assembler` accepts `none` (default, search input directly), `flye`, or `unicycler`.
 Choose assembly for sequencing reads; leave it off for reference genomes or already
@@ -102,8 +108,8 @@ names the subset of `drug_classes` the risk model treats as last-line agents. To
 with `risk_rationale` these form the score's audit trail — the contributions it was
 computed from, so a reader can check the verdict rather than take it.
 
-**`risk_score`** is clamped to the range 0--100. **`risk_score_unclamped`** is the
-raw weighted sum before clamping, and **`risk_score_saturated`** is `true` when the
+**`risk_score`** is capped at 100 (range 0--100). **`risk_score_unclamped`** is the
+raw weighted sum before the cap at 100, and **`risk_score_saturated`** is `true` when the
 two differ — that is, when the sample's category profile exceeded the top of the
 scale. A saturated score is a *floor*: two saturated samples with different
 unclamped sums both report 100, so saturated scores must not be compared or ranked

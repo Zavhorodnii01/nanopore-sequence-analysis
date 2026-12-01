@@ -257,12 +257,14 @@ class TestReportingStepWiring:
                     abundance_interpretable=abundance_interpretable)
 
             def export_json(self, profiles, sample_name,
-                            abundance_interpretable=True):
+                            abundance_interpretable=True, assembly_decision=None):
                 self.seen["json"] = abundance_interpretable
                 return super().export_json(profiles, sample_name,
-                                           abundance_interpretable)
+                                           abundance_interpretable, assembly_decision)
 
-            def plot_risk_dashboard(self, profiles, sample_name, save_html=True):
+            def plot_risk_dashboard(self, profiles, sample_name, save_html=True,
+                                    risk=None, assembly_decision=None,
+                                    abundance_interpretable=True):
                 return None
 
         return Recording(tmp_path)
@@ -293,22 +295,35 @@ class TestReportingStepWiring:
         """
         assert self._run("unknown", profiles, tmp_path)["bar"] is False
 
+    def test_dashboard_receives_the_actual_risk_even_for_no_hits(self, tmp_path):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from nanopore_pipeline.pipeline.steps import ReportingStep
 
-class TestCompositeScoreWording:
-    """The dashboard uses the thesis wording ("Composite score: critical"), not "risk"."""
+        ctx = self._context("reads", [], tmp_path)
+        risk = SimpleNamespace(risk_score=47.0, risk_level="High")
+        ctx.classification.risk = risk
+        reporter = Mock()
+        ReportingStep(reporter).execute(ctx)
+        assert reporter.plot_risk_dashboard.call_args.kwargs["risk"] is risk
+        reporter.export_json.assert_called_once()
 
-    def test_band_is_written_after_composite_score(self, reporter, profiles):
+    def test_missing_risk_is_not_fabricated_as_low(self, reporter, profiles):
+        fig = reporter.plot_risk_dashboard(profiles, "unknown", save_html=False)
+        assert fig.data[0].value is None
+        assert "Composite score: not available" in fig.data[0].title.text
+
+    def test_actual_risk_is_rendered(self, reporter, profiles):
         from types import SimpleNamespace
 
-        risk = SimpleNamespace(risk_score=87.0, risk_level="Critical",
-                               rationale=[], caveats=[])
+        risk = SimpleNamespace(risk_score=100.0, risk_level="Critical",
+                               rationale=["evidence found"], caveats=["research only"])
         fig = reporter.plot_risk_dashboard(profiles, "sample", save_html=False, risk=risk)
-        assert fig.data[0].value == 87.0
+        assert fig.data[0].value == 100.0
         assert "Composite score: critical" in fig.data[0].title.text
         assert fig.layout.title.text == "Composite score assessment: sample"
         assert "risk" not in fig.layout.title.text.lower()
-        assert [a.text for a in fig.layout.annotations[:2]] == [
-            "Sample composite score", "Evidence by category"]
+        assert [a.text for a in fig.layout.annotations[:2]] == ["Sample composite score", "Evidence by category"]
         assert fig.data[0].number.suffix == " / 100"
 
     def test_capped_score_is_labelled_as_capped(self, reporter, profiles):
@@ -318,6 +333,11 @@ class TestCompositeScoreWording:
                                rationale=[], caveats=[])
         fig = reporter.plot_risk_dashboard(profiles, "sample", save_html=False, risk=risk)
         assert fig.data[0].number.suffix == " / 100, capped"
+
+    def test_dashboard_hides_abundance_for_assembled_input(self, reporter, profiles):
+        fig = reporter.plot_risk_dashboard(profiles, "assembly", save_html=False,
+                                           abundance_interpretable=False)
+        assert all(value == "Not interpretable" for value in fig.data[1].cells.values[-1])
 
 
 class TestFileEmission:

@@ -50,6 +50,9 @@ class Job:
     finished_at: Optional[str] = None
     error: Optional[str] = None
     result: dict = field(default_factory=dict)
+    # Assembly decision record (assembly.selector.decision_record): set when the job is
+    # submitted, replaced by the pipeline's own record (with the outcome) when it ends.
+    assembly: Optional[dict] = None
 
     def as_dict(self) -> dict:
         return {
@@ -61,6 +64,7 @@ class Job:
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "error": self.error,
+            "assembly": self.assembly,
         }
 
 
@@ -116,6 +120,16 @@ class JobRegistry:
             job.stage = stage
             job.progress = (STAGES.index(stage) / (len(STAGES) - 1)
                             if stage in STAGES else job.progress)
+
+    def set_assembly(self, job: Job, decision: Optional[dict]) -> None:
+        with self._lock:
+            job.assembly = dict(decision) if decision is not None else None
+
+    def set_initial_assembly(self, job: Job, decision: dict) -> None:
+        """Do not overwrite an outcome if a fast worker has already finished."""
+        with self._lock:
+            if job.assembly is None:
+                job.assembly = dict(decision)
 
     def get(self, job_id: str) -> Optional[Job]:
         with self._lock:

@@ -333,6 +333,12 @@ async def get_sample(sample_name: str):
 
 # ── Alignment (step-by-step) ─────────────────────────────────────────────────
 
+def _guard_legacy_staged_result(sample) -> None:
+    """Legacy routes lack the provenance checks required by staged results."""
+    provenance = getattr(sample, 'provenance', None)
+    if isinstance(provenance, dict) and provenance.get('staged_workflow'):
+        raise HTTPException(409, 'Use the staged workflow and /api routes for this result.')
+
 @app.post("/align", tags=["alignment"])
 async def align_sample(
     sample_name: str,
@@ -344,6 +350,8 @@ async def align_sample(
     sample = db.get_sample(sample_name)
     if not sample:
         raise HTTPException(404, f"Sample '{sample_name}' not found")
+
+    _guard_legacy_staged_result(sample)
 
     if not blast_db_path:
         if db_type == "VF":
@@ -370,6 +378,8 @@ async def classify_sample(sample_name: str):
     sample = db.get_sample(sample_name)
     if not sample:
         raise HTTPException(404, f"Sample '{sample_name}' not found")
+
+    _guard_legacy_staged_result(sample)
 
     classifier = _get_classifier()
     # classify_sample returns a SampleClassification, not a list of profiles. Iterating
@@ -401,6 +411,9 @@ async def compare_samples(sample_a: str, sample_b: str):
     if not sb:
         raise HTTPException(404, f"Sample '{sample_b}' not found")
 
+    _guard_legacy_staged_result(sa)
+    _guard_legacy_staged_result(sb)
+
     classifier = _get_classifier()
     comparison = classifier.compare_samples(sa.id, sb.id)
 
@@ -418,6 +431,8 @@ async def generate_report(sample_name: str):
     sample = db.get_sample(sample_name)
     if not sample:
         raise HTTPException(404, f"Sample '{sample_name}' not found")
+
+    _guard_legacy_staged_result(sample)
 
     classifier = _get_classifier()
     # As in /classify: the classifier returns a SampleClassification, and passing it
@@ -444,6 +459,9 @@ async def generate_comparison_report(sample_a: str, sample_b: str):
         raise HTTPException(404, f"Sample '{sample_a}' not found")
     if not sb:
         raise HTTPException(404, f"Sample '{sample_b}' not found")
+
+    _guard_legacy_staged_result(sa)
+    _guard_legacy_staged_result(sb)
 
     classifier = _get_classifier()
     comparison = classifier.compare_samples(sa.id, sb.id)

@@ -57,6 +57,89 @@ class TestDatabaseManager:
         s2 = db_manager.register_sample(name="dup", file_path="/tmp/a.fastq")
         assert s1.id == s2.id
 
+    def test_first_registration_stores_all_values(self, db_manager: DatabaseManager):
+        s = db_manager.register_sample(
+            name="first", file_path="/tmp/f.fastq", description="d",
+            total_reads=10, total_bases=1000, mean_read_length=100.0, n50=120,
+            mean_gc_content=0.5, source_format="fastq", mean_quality=12.5,
+            assembly_performed=True, assembly_path="/tmp/c.fa", assembly_contigs=3,
+            assembly_n50=500, assembly_total_bases=900,
+            assembly_mean_contig_length=300.0, assembly_status="success",
+        )
+        got = db_manager.get_sample("first")
+        assert got.id == s.id
+        assert (got.total_reads, got.total_bases, got.n50) == (10, 1000, 120)
+        assert got.source_format == "fastq" and got.mean_quality == 12.5
+        assert got.assembly_performed is True and got.assembly_contigs == 3
+        assert got.assembly_status == "success"
+
+    def test_first_registration_defaults(self, db_manager: DatabaseManager):
+        db_manager.register_sample(name="bare", file_path="/tmp/b.fq")
+        got = db_manager.get_sample("bare")
+        assert (got.total_reads, got.total_bases, got.n50) == (0, 0, 0)
+        assert got.mean_read_length == 0.0 and got.mean_gc_content == 0.0
+        assert got.description == ""
+        assert got.assembly_performed is False
+        assert got.assembly_contigs == 0 and got.assembly_status == "skipped"
+
+    def test_reregistration_updates_statistics_and_keeps_id(
+            self, db_manager: DatabaseManager):
+        first = db_manager.register_sample(
+            name="rerun", file_path="/tmp/old.fastq", total_reads=10,
+            total_bases=1000, mean_read_length=100.0, n50=120, mean_gc_content=0.4,
+            source_format="fastq", mean_quality=10.0)
+        second = db_manager.register_sample(
+            name="rerun", file_path="/tmp/new.fasta", description="new run",
+            total_reads=99, total_bases=5000, mean_read_length=50.5, n50=60,
+            mean_gc_content=0.6, source_format="fasta", mean_quality=None)
+        assert second.id == first.id
+        got = db_manager.get_sample("rerun")
+        assert got.id == first.id
+        assert got.file_path == "/tmp/new.fasta"
+        assert got.description == "new run"
+        assert (got.total_reads, got.total_bases, got.n50) == (99, 5000, 60)
+        assert got.mean_read_length == 50.5 and got.mean_gc_content == 0.6
+        assert got.source_format == "fasta"
+        assert got.mean_quality is None
+        assert len(db_manager.list_samples()) == 1
+
+    def test_reregistration_without_assembly_clears_old_assembly(
+            self, db_manager: DatabaseManager):
+        db_manager.register_sample(
+            name="asm", file_path="/tmp/a.fq", total_reads=5,
+            assembly_performed=True, assembly_path="/tmp/c.fa", assembly_contigs=7,
+            assembly_n50=900, assembly_total_bases=4000,
+            assembly_mean_contig_length=571.4, assembly_status="success")
+        db_manager.register_sample(
+            name="asm", file_path="/tmp/a.fq", total_reads=5,
+            assembly_performed=False, assembly_contigs=0, assembly_status="skipped")
+        got = db_manager.get_sample("asm")
+        assert got.assembly_performed is False
+        assert got.assembly_path is None
+        assert got.assembly_contigs == 0
+        assert got.assembly_n50 is None
+        assert got.assembly_total_bases is None
+        assert got.assembly_mean_contig_length is None
+        assert got.assembly_status == "skipped"
+
+    def test_reregistration_without_values_keeps_stored_statistics(
+            self, db_manager: DatabaseManager):
+        """Upload-style call (file_path/description only) must not wipe statistics."""
+        db_manager.register_sample(
+            name="keep", file_path="/tmp/k.fq", total_reads=42, total_bases=4200,
+            mean_read_length=100.0, n50=100, mean_gc_content=0.45,
+            source_format="fastq", mean_quality=15.0, description="orig",
+            assembly_performed=True, assembly_contigs=2, assembly_status="success")
+        db_manager.register_sample(name="keep", file_path="/tmp/k2.fq")
+        got = db_manager.get_sample("keep")
+        assert got.file_path == "/tmp/k2.fq"
+        assert got.description == "orig"
+        assert (got.total_reads, got.total_bases, got.n50) == (42, 4200, 100)
+        assert got.mean_read_length == 100.0 and got.mean_gc_content == 0.45
+        assert got.source_format == "fastq" and got.mean_quality == 15.0
+        assert got.assembly_performed is True and got.assembly_contigs == 2
+        assert got.assembly_status == "success"
+
     def test_get_sample(self, db_manager: DatabaseManager):
         db_manager.register_sample(name="lookup_test", file_path="/tmp/x.fq")
         found = db_manager.get_sample("lookup_test")

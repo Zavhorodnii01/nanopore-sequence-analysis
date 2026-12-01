@@ -27,6 +27,10 @@ class PipelineResult:
     # Name of the last stage that ran — "REPORT" for a full run, earlier when
     # the run was stopped via PipelineConfig.stop_after.
     stopped_after: str = ""
+    # Context assembly_status ("skipped", "flye_success", ...) and the decision record
+    # (assembly.selector.decision_record) of this run.
+    assembly_status: str = "skipped"
+    assembly_decision: Optional[dict] = None
 
     @property
     def annotated_pct(self) -> float:

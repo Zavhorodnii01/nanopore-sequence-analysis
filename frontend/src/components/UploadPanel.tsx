@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
-import { useCallback, useRef, useState } from 'react';
-import { ACCEPTED_UPLOAD_EXTENSIONS, uploadSample, validateUploadFile } from '../api/client';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ACCEPTED_UPLOAD_EXTENSIONS, getStorageInfo, uploadSample, validateUploadFile } from '../api/client';
 import { describeError } from '../api/errors';
 import type { SampleDetailResponse } from '../types/api';
 import { ErrorNotice } from './ErrorNotice';
@@ -22,7 +22,10 @@ export function UploadPanel({ onUploaded }: UploadPanelProps): ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [maxBytes, setMaxBytes] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => { void getStorageInfo().then((info) => setMaxBytes(info.max_upload_bytes)).catch(() => setMaxBytes(null)); }, []);
 
   const submit = useCallback(
     async (file: File): Promise<void> => {
@@ -32,6 +35,10 @@ export function UploadPanel({ onUploaded }: UploadPanelProps): ReactElement {
       const invalid = validateUploadFile(file);
       if (invalid !== null) {
         setError(invalid.message);
+        return;
+      }
+      if (maxBytes !== null && file.size > maxBytes) {
+        setError(`This file exceeds the server limit of ${(maxBytes / 1024 ** 3).toFixed(1)} GiB.`);
         return;
       }
 
@@ -52,7 +59,7 @@ export function UploadPanel({ onUploaded }: UploadPanelProps): ReactElement {
         }
       }
     },
-    [onUploaded],
+    [onUploaded, maxBytes],
   );
 
   const accept = [
@@ -120,7 +127,7 @@ export function UploadPanel({ onUploaded }: UploadPanelProps): ReactElement {
             />
           </div>
           <div className="dropzone__hint">
-            {ACCEPTED_UPLOAD_EXTENSIONS.join('  ')} (optionally .gz), max 500 MB
+            {ACCEPTED_UPLOAD_EXTENSIONS.join('  ')} (optionally .gz). {maxBytes === null ? 'The server checks its configured size and disk limits.' : `Server limit: ${(maxBytes / 1024 ** 3).toFixed(1)} GiB.`}
           </div>
         </div>
 
@@ -134,7 +141,7 @@ export function UploadPanel({ onUploaded }: UploadPanelProps): ReactElement {
             <span className="loading__bar" aria-hidden="true">
               <span />
             </span>
-            <span>Uploading and computing read statistics…</span>
+            <span>Uploading sample…</span>
           </div>
         ) : null}
 

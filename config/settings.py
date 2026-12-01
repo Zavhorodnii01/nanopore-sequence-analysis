@@ -126,8 +126,21 @@ FLYE_MIN_READ_LENGTH = ASSEMBLY_MIN_READ_LENGTH  # Filter short reads before ass
 # best from 8x to 20x (98.6% at 12x/20x vs Unicycler 81%/94.5%), and at 30x Unicycler equals
 # Flye (99.0%) and is ~4x faster. The cut-offs are placed between the tested levels (no data
 # at 10x or 25x) and should be re-checked on other strains/read chemistries.
-AUTO_MIN_ASSEMBLY_COVERAGE = 10.0      # below this, align raw reads instead of assembling (tested 5x vs 8x)
+AUTO_MIN_ASSEMBLY_COVERAGE = 10.0      # below this, align raw reads instead of assembling (tested 8x and 12x)
 AUTO_UNICYCLER_MIN_COVERAGE = 25.0     # at or above this Unicycler, between the two Flye (tested 20x vs 30x)
+# Shown with every automatic decision (API, website, report) so the cut-offs are never
+# presented as validated. Keep in step with the comment above.
+AUTO_THRESHOLD_BASIS = (
+    "Provisional research thresholds. Set from one real-read coverage titration of one "
+    "E. coli O157:H7 Sakai run (DRR198813), one run per coverage level, with the cut-offs "
+    "placed between tested levels (8x/12x and 20x/30x). Not validated on other species, read "
+    "chemistries or clinical samples, and not a clinical decision."
+)
+# Accepted genome size for automatic selection on a single isolate. A plausibility check
+# against typing errors (e.g. 5 bp or 5 Gb), not a biological limit: it spans small
+# clinical bacteria (Mycoplasma ~0.6 Mb) to large microbial genomes (~15 Mb).
+AUTO_GENOME_SIZE_MIN_BP = 100_000
+AUTO_GENOME_SIZE_MAX_BP = 20_000_000
 FLYE_TIMEOUT = 3600                    # Assembly timeout in seconds (1 hour)
 
 # ── Pathogenicity classification categories ──────────────────────────────────
@@ -190,6 +203,32 @@ CATEGORY_DIFFICULTY: dict[str, str] = {
 # TPM is defined for RNA-seq transcript pools, not DNA read counts. Abundance is
 # now reads per kb of reference gene per Gb sequenced, computed in
 # alignment/hit_filtering.py, which needs no per-sample scaling constant.
+
+# ── Input storage limits (website upload) ─────────────────────
+# Read files are written to SAMPLES_DIR and stay there, so every upload
+# consumes server disk. The limits below replace an earlier fixed 500 MB cap that
+# had no stated basis and rejected ordinary Nanopore runs: the project's own D1
+# run (ENA DRR198813, one MinION run of one isolate) is 8,087,181,406 bytes as
+# gzipped FASTQ, about 1.03 bytes per sequenced base. A full MinION/GridION flow
+# cell (tens of Gb) therefore needs tens of GB. The default per-file limit of
+# 64 GiB admits such a run; larger PromethION runs need the environment override.
+# These are storage limits only: analysis time on very large inputs is a separate
+# matter (read statistics on the 8.1 GB D1 file took 445 s with 68 MB peak memory).
+def _env_bytes(name: str, default: int) -> int:
+    value = os.getenv(name)
+    if value is None or value.strip() == "":
+        return default
+    parsed = int(value)
+    if parsed <= 0:
+        raise ValueError(f"{name} must be a positive number of bytes, got {value!r}")
+    return parsed
+
+
+GIB = 1024 ** 3
+MAX_UPLOAD_BYTES = _env_bytes("NANOPORE_MAX_UPLOAD_BYTES", 64 * GIB)
+# Free space that must remain on the samples disk after a file is written, so an
+# upload cannot fill the disk the database, results and assemblies also live on.
+DISK_FREE_RESERVE_BYTES = _env_bytes("NANOPORE_DISK_FREE_RESERVE_BYTES", 5 * GIB)
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 LOG_LEVEL = os.getenv("NANOPORE_LOG_LEVEL", "INFO")

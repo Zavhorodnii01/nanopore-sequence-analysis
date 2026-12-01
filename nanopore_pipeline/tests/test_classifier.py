@@ -314,6 +314,18 @@ class TestScoreSaturationIsVisible:
         assert any("saturat" in c.lower() for c in risk.caveats), \
             "a clamped score must carry a caveat against being read as a ranking"
 
+    def test_saturation_wording_says_capped_at_100_not_clamped(self):
+        risk = assess_risk(
+            virulence_genes_by_category=self._all_categories(),
+            amr_genes_by_drug_class={"Beta-lactam": 2, "Glycopeptide": 1, "Tetracycline": 1},
+            total_reads=1,
+            input_kind="assembly",
+        )
+        shown = " ".join(risk.rationale + risk.caveats).lower()
+        assert "capped at 100" in shown
+        assert "clamp" not in shown
+        assert "score scale" in shown and "risk scale" not in shown
+
     def test_an_unsaturated_sample_is_not_flagged(self):
         risk = assess_risk(
             virulence_genes_by_category={"Adherence": 1},

@@ -18,10 +18,13 @@ export function App(): ReactElement {
   const samples = useAsyncResource<Sample[]>(loadSamples);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [comparisonIds, setComparisonIds] = useState<readonly number[]>([]);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [page, setPage] = useState<'sample' | 'upload' | 'compare'>('sample');
 
   const handleUploaded = useCallback(
     (sample: SampleDetailResponse) => {
       setSelectedId(sample.id);
+      setPage('sample');
       samples.reload();
     },
     [samples],
@@ -46,6 +49,12 @@ export function App(): ReactElement {
     setComparisonIds([]);
   }, []);
 
+  const selectSample = useCallback((id: number) => {
+    setSelectedId(id);
+    setPage('sample');
+    samples.reload();
+  }, [samples]);
+
   return (
     <div className="app">
       <a className="skip-link" href="#main">
@@ -69,28 +78,32 @@ export function App(): ReactElement {
         </span>
       </header>
 
-      <div className="app__body" id="main">
-        <div className="column">
-          {/* Pinned to the top only when the backend is down; otherwise it is reference
-              information and sits below the panels that are used. */}
-          {health.error !== null ? <HealthBanner health={health} /> : null}
+      <div className={'app__body' + (sidebarOpen ? '' : ' app__body--sidebar-closed')} id="main">
+        {sidebarOpen ? <aside className="column" id="samples-sidebar" aria-label="Samples sidebar">
+          <nav className="sidebar-nav" aria-label="Main navigation">
+            <button type="button" className={'btn' + (page === 'upload' ? ' sidebar-nav__active' : '')} aria-current={page === 'upload' ? 'page' : undefined} onClick={() => setPage('upload')}>+ Upload sample</button>
+            <button type="button" className={'btn' + (page === 'compare' ? ' sidebar-nav__active' : '')} aria-current={page === 'compare' ? 'page' : undefined} onClick={() => setPage('compare')}>Compare samples</button>
+          </nav>
           <SampleList
             samples={samples.data ?? []}
             loading={samples.loading}
             error={samples.error}
             selectedId={selectedId}
-            onSelect={setSelectedId}
+            onSelect={selectSample}
             onReload={samples.reload}
             comparisonIds={comparisonIds}
             onToggleComparison={toggleComparison}
           />
-          <UploadPanel onUploaded={handleUploaded} />
-          {health.error === null ? <HealthBanner health={health} /> : null}
-        </div>
+          <button type="button" className="btn" aria-controls="samples-sidebar" aria-expanded="true" onClick={() => setSidebarOpen(false)}>Hide samples</button>
+        </aside> : null}
 
         <div className="column">
-          <SampleDetail sampleId={selectedId} onAnalysisComplete={handleAnalysisComplete} />
-          <ComparePanel sampleIds={comparisonIds} onClear={clearComparison} />
+          {!sidebarOpen ? <button type="button" className="btn" aria-controls="samples-sidebar" aria-expanded="false" onClick={() => setSidebarOpen(true)}>Show samples</button> : null}
+          {health.error !== null ? <HealthBanner health={health} /> : null}
+          {health.error === null ? <HealthBanner health={health} /> : null}
+          {page === 'upload' ? <UploadPanel onUploaded={handleUploaded} /> : null}
+          {page === 'sample' ? <SampleDetail sampleId={selectedId} onAnalysisComplete={handleAnalysisComplete} onSelectResult={selectSample} /> : null}
+          {page === 'compare' ? <ComparePanel sampleIds={comparisonIds} onClear={clearComparison} /> : null}
         </div>
       </div>
     </div>

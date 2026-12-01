@@ -101,15 +101,15 @@ export function SampleList({
                       </div>
                       <div className="sample-list__meta">
                         #{sample.id} · {sample.source_format.toUpperCase()} ·{' '}
-                        {formatInteger(sample.total_reads)} reads · {formatBases(sample.total_bases)}
+                        {sample.total_reads > 0 ? `${formatInteger(sample.total_reads)} reads · ${formatBases(sample.total_bases)}` : 'Statistics available after analysis'}
                       </div>
-                      <div className="sample-list__meta">
+                      {sample.total_reads > 0 ? <div className="sample-list__meta">
                         N50 {formatInteger(sample.n50)} · mean{' '}
                         {formatNumber(sample.mean_read_length, 0)} bp · GC{' '}
                         {formatNumber(sample.mean_gc_content, 1)}%
-                      </div>
+                      </div> : null}
                       <div className="sample-list__meta muted">
-                        {formatTimestamp(sample.created_at)}
+                        Registered: {formatTimestamp(sample.created_at)}
                       </div>
                     </button>
                   </div>

@@ -78,19 +78,25 @@ export interface Sample {
 
 /** `provenance` block of `GET /api/samples/{sample_id}` (see docs/DATA_PROVENANCE.md). */
 export interface SampleProvenance {
-  readonly database: string;
-  readonly accession: string;
-  readonly organism: string;
-  readonly platform: string;
+  readonly database?: string;
+  readonly accession?: string;
+  readonly organism?: string;
+  readonly platform?: string;
   /** ISO-8601 date the record was retrieved from the public archive. */
-  readonly retrieved_on: string;
-  readonly citation: string;
+  readonly retrieved_on?: string;
+  readonly citation?: string;
+  readonly staged_workflow?: { readonly status: string; readonly run_virulence: boolean;
+    readonly run_amr: boolean; readonly searched: string; readonly source_sample_id?: number;
+    readonly assembler?: string; readonly selected_assembler?: string;
+    readonly sample_composition?: string | null; readonly genome_size_bp?: number | null;
+    readonly min_identity?: number | null; readonly min_coverage?: number | null;
+    readonly effective_min_identity?: number | null; readonly effective_min_coverage?: number | null };
 }
 
 /** `hit_counts` block of `GET /api/samples/{sample_id}`. */
 export interface SampleHitCounts {
-  readonly virulence: number;
-  readonly amr: number;
+  readonly virulence: number | null;
+  readonly amr: number | null;
 }
 
 /** `GET /api/samples/{sample_id}` and the `201` body of `POST /api/samples/upload`. */
@@ -98,15 +104,84 @@ export interface SampleDetailResponse extends Sample {
   readonly hit_counts: SampleHitCounts;
   /** `null` for user-uploaded samples with no archive provenance. */
   readonly provenance: SampleProvenance | null;
+  /**
+   * Assembly decision of the last analysis that reached the report stage. `null` (or
+   * absent, for older servers) when no such run is recorded.
+   */
+  readonly assembly_decision?: AssemblyDecision | null;
 }
 
-/** Optional preprocessing before reference screening. */
-export type Assembler = 'none' | 'flye' | 'unicycler';
+/**
+ * Optional preprocessing before reference screening. `auto` lets the server choose from
+ * estimated coverage with provisional thresholds (see `AssemblyDecision`).
+ */
+export type Assembler = 'none' | 'flye' | 'unicycler' | 'auto';
+
+/** What actually runs: `auto` always resolves to one of these. */
+export type SelectedAssembler = 'none' | 'flye' | 'unicycler';
+
+/**
+ * Declared by the user for `assembler: 'auto'`. Only a single isolate has one genome size,
+ * so only then can coverage be estimated.
+ */
+export type SampleComposition = 'single_isolate' | 'mixed_or_unknown';
+
+export interface AssemblyThresholds {
+  readonly min_assembly_coverage: number;
+  readonly unicycler_min_coverage: number;
+}
+
+/** What the assembly step produced; filled in after the run. */
+export interface AssemblyOutcome {
+  readonly status: string;
+  /** `'contigs'` or `'input sequences'`. */
+  readonly searched: string;
+  readonly contigs: number | null;
+  readonly n50: number | null;
+  readonly total_bases: number | null;
+  readonly error: string | null;
+}
+
+/**
+ * Which assembler runs (or ran) and why. `provisional` is true for every automatic
+ * decision: the cut-offs come from one strain with one run per coverage level
+ * (`threshold_basis`) and are not a validation.
+ */
+export interface AssemblyDecision {
+  readonly requested: Assembler;
+  readonly selected: SelectedAssembler;
+  readonly decided_by: 'automatic' | 'user';
+  readonly sample_composition: SampleComposition | null;
+  readonly genome_size_bp: number | null;
+  /** Bases in reads >= `min_read_length` divided by the genome size; `null` if unknown. */
+  readonly estimated_coverage: number | null;
+  readonly assembler_input_bases: number | null;
+  readonly min_read_length: number;
+  readonly reason: string;
+  readonly thresholds: AssemblyThresholds | null;
+  readonly provisional: boolean;
+  readonly threshold_basis: string | null;
+  readonly flye_mode: string | null;
+  readonly flye_genome_size: string | null;
+  readonly outcome: AssemblyOutcome | null;
+}
+
+/** `GET /api/samples/{sample_id}/assembly-decision`: the automatic decision before a run. */
+export interface AssemblyPreview extends AssemblyDecision {
+  /** `null` when no assembler is selected. */
+  readonly selected_tool_available: boolean | null;
+  readonly total_bases: number;
+  readonly total_reads: number;
+}
 
 /** Request body of `POST /api/samples/{sample_id}/analyse`; every field optional. */
 export interface AnalyseRequest {
   readonly tool?: string;
   readonly assembler?: Assembler;
+  /** Required with `assembler: 'auto'`; rejected otherwise. */
+  readonly sample_composition?: SampleComposition;
+  /** Required with `'single_isolate'`; rejected otherwise. */
+  readonly genome_size_bp?: number;
   readonly min_identity?: number;
   readonly min_coverage?: number;
   readonly run_virulence?: boolean;
@@ -131,6 +206,8 @@ export interface JobState {
   readonly started_at: string | null;
   readonly finished_at: string | null;
   readonly error: string | null;
+  /** Assembly decision shown from submission; replaced with the outcome when the run ends. */
+  readonly assembly?: AssemblyDecision | null;
 }
 
 /**
@@ -184,9 +261,9 @@ export type InputKind = 'reads' | 'assembly' | 'unknown';
 export interface ClassificationResponse {
   readonly sample_id: number;
   readonly risk_level: RiskLevel;
-  /** Clamped to 0-100. When `risk_score_saturated` is true this is a floor, not a measurement. */
+  /** Capped at 100 (range 0-100). When `risk_score_saturated` is true this is a floor, not a measurement. */
   readonly risk_score: number;
-  /** Raw weighted sum before clamping; equals `risk_score` when not saturated. */
+  /** Raw weighted sum before the cap at 100; equals `risk_score` when not saturated. */
   readonly risk_score_unclamped: number;
   /**
    * True when the category profile exceeded the top of the scale. Saturated scores

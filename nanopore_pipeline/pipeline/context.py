@@ -42,6 +42,10 @@ class PipelineContext:
     assembly_status: str = "skipped"
     # What the alignment steps read: raw FASTA, or contigs if assembly worked.
     alignment_input: Optional[Path] = None
+    # Which assembler ran and why (assembly.selector.decision_record), including the
+    # automatic coverage decision. None until AssemblyStep runs; ReportingStep fills in
+    # the user's own "none" choice when the step was skipped.
+    assembly_decision: Optional[dict] = None
 
     # ── Stage 3: registration ────────────────────────────────────────────
     sample_id: int = 0
@@ -86,4 +90,6 @@ class PipelineContext:
             annotated_queries=self.annotated_queries,
             total_unique_genes=sum(p.unique_genes for p in self.profiles),
             stopped_after=self.completed_stage.name if self.completed_stage else "",
+            assembly_status=self.assembly_status,
+            assembly_decision=self.assembly_decision,
         )

@@ -205,55 +205,85 @@ class DatabaseManager:
         self,
         name: str,
         file_path: str,
-        description: str = "",
-        total_reads: int = 0,
-        total_bases: int = 0,
-        mean_read_length: float = 0.0,
-        n50: int = 0,
-        mean_gc_content: float = 0.0,
-        assembly_performed: bool = False,
+        description: Optional[str] = None,
+        total_reads: Optional[int] = None,
+        total_bases: Optional[int] = None,
+        mean_read_length: Optional[float] = None,
+        n50: Optional[int] = None,
+        mean_gc_content: Optional[float] = None,
+        assembly_performed: Optional[bool] = None,
         assembly_path: Optional[str] = None,
-        assembly_contigs: int = 0,
+        assembly_contigs: Optional[int] = None,
         assembly_n50: Optional[int] = None,
         assembly_total_bases: Optional[int] = None,
         assembly_mean_contig_length: Optional[float] = None,
-        assembly_status: str = "skipped",
+        assembly_status: Optional[str] = None,
         source_format: Optional[str] = None,
         mean_quality: Optional[float] = None,
     ) -> Sample:
+        """Create the sample, or refresh the existing row of the same name.
+
+        Re-registration keeps the row ``id`` (alignment hits and classification
+        results reference it) but updates every value the caller passed, so a re-run
+        with a different file or assembly cannot leave the old statistics attached to
+        the new hits/results. ``None`` means "not provided" and never overwrites a
+        stored value, with two coupled exceptions:
+
+        * assembly: when ``assembly_performed`` or ``assembly_status`` is passed, all
+          assembly fields are set from the call (a re-run without assembly clears the
+          previous contig counts, path, N50 ...).
+        * ``mean_quality`` is set from the call whenever ``source_format`` is passed,
+          since None is then the real value (FASTA has no quality).
+        """
         session = self._session()
         try:
             sample = session.query(Sample).filter_by(sample_name=name).first()
             if sample:
-                # Backfill the provenance-of-content fields on re-registration: a
-                # sample registered before format detection existed has them NULL,
-                # and re-running the pipeline is the natural moment to fill them.
-                changed = False
-                if source_format and sample.source_format != source_format:
-                    sample.source_format, changed = source_format, True
-                if mean_quality is not None and sample.mean_quality != mean_quality:
-                    sample.mean_quality, changed = mean_quality, True
-                if changed:
-                    session.commit()
-                logger.info("Sample '%s' already exists (id=%d)", name, sample.id)
+                updates: dict = {"file_path": file_path}
+                provided = {
+                    "description": description or None,
+                    "total_reads": total_reads,
+                    "total_bases": total_bases,
+                    "mean_read_length": mean_read_length,
+                    "n50": n50,
+                    "mean_gc_content": mean_gc_content,
+                    "source_format": source_format or None,
+                }
+                updates.update({k: v for k, v in provided.items() if v is not None})
+                if source_format or mean_quality is not None:
+                    updates["mean_quality"] = mean_quality
+                if assembly_performed is not None or assembly_status is not None:
+                    updates.update(
+                        assembly_performed=bool(assembly_performed),
+                        assembly_path=assembly_path,
+                        assembly_contigs=assembly_contigs or 0,
+                        assembly_n50=assembly_n50,
+                        assembly_total_bases=assembly_total_bases,
+                        assembly_mean_contig_length=assembly_mean_contig_length,
+                        assembly_status=assembly_status or "skipped",
+                    )
+                for attr, value in updates.items():
+                    setattr(sample, attr, value)
+                session.commit()
+                logger.info("Updated existing sample '%s' (id=%d)", name, sample.id)
                 return sample
 
             sample = Sample(
                 sample_name=name,
                 file_path=file_path,
-                description=description,
-                total_reads=total_reads,
-                total_bases=total_bases,
-                mean_read_length=mean_read_length,
-                n50=n50,
-                mean_gc_content=mean_gc_content,
-                assembly_performed=assembly_performed,
+                description=description or "",
+                total_reads=total_reads or 0,
+                total_bases=total_bases or 0,
+                mean_read_length=mean_read_length or 0.0,
+                n50=n50 or 0,
+                mean_gc_content=mean_gc_content or 0.0,
+                assembly_performed=bool(assembly_performed),
                 assembly_path=assembly_path,
-                assembly_contigs=assembly_contigs,
+                assembly_contigs=assembly_contigs or 0,
                 assembly_n50=assembly_n50,
                 assembly_total_bases=assembly_total_bases,
                 assembly_mean_contig_length=assembly_mean_contig_length,
-                assembly_status=assembly_status,
+                assembly_status=assembly_status or "skipped",
                 source_format=source_format,
                 mean_quality=mean_quality,
             )

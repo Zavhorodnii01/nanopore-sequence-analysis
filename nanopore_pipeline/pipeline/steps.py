@@ -26,7 +26,9 @@ from pathlib import Path
 from config import settings
 from nanopore_pipeline.alignment.wrapper import AlignmentWrapper
 from nanopore_pipeline.assembly.flye_wrapper import AssemblyResult, FlyeAssembler
-from nanopore_pipeline.assembly.selector import choose_assembler
+from nanopore_pipeline.assembly.selector import (
+    choose_assembler, decision_record, flye_genome_size_arg,
+)
 from nanopore_pipeline.assembly.unicycler_wrapper import UnicyclerAssembler
 from nanopore_pipeline.classifier.pathogenicity import PathogenicityClassifier
 from nanopore_pipeline.db.manager import DatabaseManager
@@ -34,6 +36,7 @@ from nanopore_pipeline.pipeline.config import Stage
 from nanopore_pipeline.pipeline.context import PipelineContext
 from nanopore_pipeline.reporter.visualisation import PathogenicityReporter
 from nanopore_pipeline.utils.sequence_io import compute_stats as compute_sequence_stats
+from nanopore_pipeline.utils.input_kind import classify_input
 from nanopore_pipeline.utils.logging_config import setup_logging
 
 logger = setup_logging("pipeline.steps")
@@ -106,15 +109,36 @@ class AssemblyStep(PipelineStep):
         assembler, flye = cfg.assembler, self.flye
 
         if assembler == "auto":
-            choice = choose_assembler(ctx.stats.lengths, cfg.genome_size_bp)
+            # Same function and inputs as the website preview (api.routes), so the
+            # decision shown before the job started is the one made here.
+            choice = choose_assembler(
+                ctx.stats.lengths, cfg.genome_size_bp,
+                input_kind=classify_input(ctx.stats.total_reads, ctx.stats.mean_read_length,
+                                          ctx.stats.n50),
+            )
             logger.info("  Auto assembler: %s - %s", choice.assembler, choice.reason)
+            if (cfg.expected_auto_assembler is not None
+                    and choice.assembler != cfg.expected_auto_assembler):
+                raise RuntimeError(
+                    f"Automatic assembler selection now gives {choice.assembler!r} "
+                    f"({choice.reason}), but {cfg.expected_auto_assembler!r} was shown when "
+                    "the analysis was requested. The input file may have changed; request "
+                    "the analysis again."
+                )
+            ctx.assembly_decision = decision_record(
+                "auto", choice, sample_composition=cfg.sample_composition,
+                genome_size_bp=cfg.genome_size_bp,
+            )
             if choice.assembler == "none":
+                ctx.assembly_decision["outcome"] = assembly_outcome(ctx)
                 return  # status stays "skipped" and the alignment steps read the raw reads
             assembler = choice.assembler
             # Auto needs a known genome size, i.e. a single isolate, so Flye runs in
             # isolate mode (--meta is for mixtures and fragments a single genome).
             flye = FlyeAssembler(threads=self.flye.threads, meta_mode=False,
-                                 genome_size=f"{cfg.genome_size_bp / 1e6:.1f}m")
+                                 genome_size=flye_genome_size_arg(cfg.genome_size_bp))
+        else:
+            ctx.assembly_decision = decision_record(assembler)
 
         if assembler == "unicycler":
             result, status = self._run_unicycler(cfg, out_dir)
@@ -132,6 +156,7 @@ class AssemblyStep(PipelineStep):
 
         ctx.assembly = result
         ctx.assembly_status = status
+        ctx.assembly_decision["outcome"] = assembly_outcome(ctx)
 
         if result.success:
             ctx.alignment_input = result.contig_path
@@ -169,6 +194,20 @@ class AssemblyStep(PipelineStep):
             input_fasta=cfg.fasta_path, output_dir=out_dir, sample_name=cfg.sample_name,
         )
         return r, f"{prefix}_{'success' if r.success else 'failed'}"
+
+
+def assembly_outcome(ctx: PipelineContext) -> dict:
+    """What the assembly step actually produced, for the decision record."""
+    asm = ctx.assembly if (ctx.assembly and ctx.assembly.success) else None
+    return {
+        "status": ctx.assembly_status,
+        "searched": "contigs" if asm else "input sequences",
+        "contigs": asm.contigs if asm else None,
+        "n50": asm.n50 if asm else None,
+        "total_bases": asm.total_bases if asm else None,
+        "error": (ctx.assembly.error_message or None)
+                 if (ctx.assembly and not ctx.assembly.success) else None,
+    }
 
 
 # ── 3. Register sample ────────────────────────────────────────────────────
@@ -345,6 +384,13 @@ class ReportingStep(PipelineStep):
     def execute(self, ctx: PipelineContext) -> None:
         name = ctx.config.sample_name
 
+        # Written before the "no profiles" return so that a run with zero hits still
+        # records which assembler ran and why (the website shows it on the sample page).
+        if ctx.assembly_decision is None:   # assembler="none": AssemblyStep was skipped
+            ctx.assembly_decision = decision_record(ctx.config.assembler)
+            ctx.assembly_decision["outcome"] = assembly_outcome(ctx)
+        self.reporter.export_assembly_decision(ctx.assembly_decision, name)
+
         for rows, hit_type in ((ctx.vf_rows, "VF"), (ctx.amr_rows, "AMR")):
             if rows:
                 self.reporter.plot_alignment_quality(
@@ -360,16 +406,21 @@ class ReportingStep(PipelineStep):
                 )
 
         if not ctx.profiles:
-            logger.warning("  No profiles to report (no alignment hits?)")
-            return
+            logger.info("  No category profiles: reporting the negative result")
 
         # Assembled input makes reads/kb/Gb uninterpretable (F25); the reporter needs
         # to be told so the chart and the JSON export disclose it, as the web UI does.
-        interpretable = getattr(ctx.classification, "input_kind", "reads") == "reads"
-        self.reporter.plot_category_bar(ctx.profiles, name,
-                                        abundance_interpretable=interpretable)
-        self.reporter.plot_risk_dashboard(ctx.profiles, name)
+        interpretable = (getattr(ctx.classification, "input_kind", "unknown") == "reads"
+                         and not (ctx.assembly and ctx.assembly.success))
+        if ctx.profiles:
+            self.reporter.plot_category_bar(ctx.profiles, name,
+                                            abundance_interpretable=interpretable)
+        self.reporter.plot_risk_dashboard(ctx.profiles, name,
+                                          risk=getattr(ctx.classification, "risk", None),
+                                          assembly_decision=ctx.assembly_decision,
+                                          abundance_interpretable=interpretable)
         ctx.json_path = self.reporter.export_json(ctx.profiles, name,
-                                                  abundance_interpretable=interpretable)
+                                                  abundance_interpretable=interpretable,
+                                                  assembly_decision=ctx.assembly_decision)
         ctx.report_path = settings.RESULTS_DIR / f"{name}_risk_dashboard.html"
         logger.info("  Reports saved to %s", settings.RESULTS_DIR)

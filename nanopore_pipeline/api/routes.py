@@ -21,15 +21,21 @@ from __future__ import annotations
 
 import gzip
 import shutil
+import threading
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
+from python_multipart.exceptions import MultipartParseError
+from python_multipart.multipart import MultipartParser, parse_options_header
+from starlette.requests import ClientDisconnect
 
 from config import settings
+from nanopore_pipeline.api import sample_storage
 from nanopore_pipeline.api.jobs import JobRegistry
+from nanopore_pipeline.api.sample_storage import StorageError
 from nanopore_pipeline.models.database import (
     AlignmentHit, AMREntry, Sample, VirulenceFactorEntry,
 )
@@ -40,8 +46,15 @@ logger = setup_logging("api.routes")
 router = APIRouter(prefix="/api", tags=["contract"])
 jobs = JobRegistry()
 
-MAX_UPLOAD_BYTES = 500 * 1024 * 1024        # contract: 413 beyond this
-ACCEPTED_SUFFIXES = {".fasta", ".fa", ".fna", ".fastq", ".fq"}
+# The upload size limit is settings.MAX_UPLOAD_BYTES (configurable, documented there),
+# read per request. It replaced a fixed 500 MB cap that rejected ordinary Nanopore runs.
+ACCEPTED_SUFFIXES = set(sample_storage.SEQUENCE_SUFFIXES)
+# Room for multipart boundaries and part headers around the file itself.
+_MULTIPART_OVERHEAD_BYTES = 1024 * 1024
+# Non-file form fields are not used; anything beyond this is refused.
+_MAX_OTHER_FIELD_BYTES = 64 * 1024
+# Free space is re-checked after every this many bytes written.
+_DISK_RECHECK_BYTES = 256 * 1024 * 1024
 
 
 # ── Response models ───────────────────────────────────────────────────────────
@@ -68,9 +81,58 @@ class SampleSummaryOut(BaseModel):
     risk_level: Optional[str] = None
 
 
+class AssemblyThresholdsOut(BaseModel):
+    min_assembly_coverage: float
+    unicycler_min_coverage: float
+
+
+class AssemblyOutcomeOut(BaseModel):
+    status: str
+    searched: str
+    contigs: Optional[int] = None
+    n50: Optional[int] = None
+    total_bases: Optional[int] = None
+    error: Optional[str] = None
+
+
+class AssemblyDecisionOut(BaseModel):
+    """Which assembler runs (or ran) and why. Mirrors ``selector.decision_record``.
+
+    ``provisional`` is true for every automatic decision: the coverage cut-offs come from
+    one strain and one run per coverage level (``threshold_basis``), not a validation.
+    """
+
+    requested: str
+    selected: str
+    decided_by: str
+    sample_composition: Optional[str] = None
+    genome_size_bp: Optional[int] = None
+    estimated_coverage: Optional[float] = None
+    assembler_input_bases: Optional[int] = None
+    min_read_length: int
+    reason: str
+    thresholds: Optional[AssemblyThresholdsOut] = None
+    provisional: bool
+    threshold_basis: Optional[str] = None
+    flye_mode: Optional[str] = None
+    flye_genome_size: Optional[str] = None
+    outcome: Optional[AssemblyOutcomeOut] = None
+
+
+class AssemblyPreviewOut(AssemblyDecisionOut):
+    """``GET .../assembly-decision``: the automatic decision before any job starts."""
+
+    selected_tool_available: Optional[bool] = None   # None when no assembler is selected
+    total_bases: int
+    total_reads: int
+
+
 class SampleDetailOut(SampleSummaryOut):
-    hit_counts: dict[str, int] = Field(default_factory=dict)
+    hit_counts: dict[str, Optional[int]] = Field(default_factory=dict)
     provenance: Optional[dict[str, Any]] = None
+    # Decision of the last analysis that reached the report stage; None before any
+    # such run (or for runs made before the decision was recorded).
+    assembly_decision: Optional[AssemblyDecisionOut] = None
 
 
 class JobOut(BaseModel):
@@ -82,11 +144,16 @@ class JobOut(BaseModel):
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
     error: Optional[str] = None
+    assembly: Optional[AssemblyDecisionOut] = None
 
 
 class AnalyseRequest(BaseModel):
     tool: Literal["blastn"] = "blastn"
-    assembler: Literal["none", "flye", "unicycler"] = "none"
+    # "auto" decides from estimated coverage and needs sample_composition; a single
+    # isolate also needs genome_size_bp (see _check_auto_request).
+    assembler: Literal["none", "flye", "unicycler", "auto"] = "none"
+    sample_composition: Optional[Literal["single_isolate", "mixed_or_unknown"]] = None
+    genome_size_bp: Optional[int] = None
     min_identity: Optional[float] = Field(default=None, ge=0, le=100)
     min_coverage: Optional[float] = Field(default=None, ge=0, le=100)
     run_virulence: bool = True
@@ -165,11 +232,11 @@ class SampleClassificationOut(BaseModel):
 
     Three fields exist specifically so a caller cannot misread the score:
 
-    * ``risk_score`` is clamped to 0-100 and is therefore **not** a ranking key
+    * ``risk_score`` is capped at 100 (range 0-100) and is therefore **not** a ranking key
       once it saturates;
-    * ``risk_score_unclamped`` is the pre-clamp sum, which is what distinguishes
+    * ``risk_score_unclamped`` is the sum before the cap at 100, which is what distinguishes
       two samples that both report 100;
-    * ``risk_score_saturated`` says whether clamping occurred, so a client can
+    * ``risk_score_saturated`` says whether the cap at 100 was applied, so a client can
       present the score as a lower bound rather than a value.
 
     ``virulence_categories`` and ``drug_classes`` are count maps (category or
@@ -202,14 +269,127 @@ def _session():
 def _iso(dt) -> Optional[str]:
     if dt is None:
         return None
-    return dt.isoformat().replace("+00:00", "Z") if hasattr(dt, "isoformat") else str(dt)
+    if not hasattr(dt, "isoformat"):
+        return str(dt)
+    # SQLite drops tzinfo on read. Every stored timestamp is written as UTC
+    # (models.database defaults), so a naive value is UTC and is labelled as such;
+    # without the "Z" a browser parses it as local time (1 h off in Poland in winter).
+    if getattr(dt, "tzinfo", None) is None and hasattr(dt, "hour"):
+        return dt.isoformat() + "Z"
+    return dt.isoformat().replace("+00:00", "Z")
 
 
 def _sample_or_404(session, sample_id: int) -> Sample:
     sample = session.get(Sample, sample_id)
     if sample is None:
         raise HTTPException(status_code=404, detail=f"No sample with id {sample_id}")
+    staged = (sample.provenance or {}).get('staged_workflow') or {}
+    if staged and staged.get('status') != 'complete':
+        raise HTTPException(status_code=409, detail='This analysis did not complete; its partial results are unavailable.')
     return sample
+
+
+def _require_complete_search(sample: Sample) -> dict:
+    staged = (sample.provenance or {}).get('staged_workflow') or {}
+    if staged and not (staged.get('run_virulence') and staged.get('run_amr')):
+        raise HTTPException(status_code=409, detail='Both VFDB and CARD must be searched for a combined classification or report.')
+    return staged
+
+
+def _check_auto_request(assembler: str, sample_composition: Optional[str],
+                        genome_size_bp: Optional[int]) -> None:
+    """422 unless the automatic-selection inputs are complete and consistent."""
+    if assembler != "auto":
+        if sample_composition is not None or genome_size_bp is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="sample_composition and genome_size_bp are used only by automatic "
+                       "assembler selection (assembler='auto'); remove them or choose auto.",
+            )
+        return
+    if sample_composition is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Automatic assembler selection needs sample_composition: "
+                   "'single_isolate' with genome_size_bp, or 'mixed_or_unknown'.",
+        )
+    if sample_composition == "mixed_or_unknown":
+        if genome_size_bp is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="genome_size_bp applies to a single isolate only. A mixed or unknown "
+                       "sample has no single genome size, so automatic selection aligns the "
+                       "raw reads without assembly.",
+            )
+        return
+    low, high = settings.AUTO_GENOME_SIZE_MIN_BP, settings.AUTO_GENOME_SIZE_MAX_BP
+    if genome_size_bp is None:
+        raise HTTPException(
+            status_code=422,
+            detail="A single isolate needs its expected genome size (genome_size_bp) to "
+                   "estimate coverage, e.g. about 5,000,000 for E. coli or 2,800,000 for "
+                   "S. aureus.",
+        )
+    if not low <= genome_size_bp <= high:
+        raise HTTPException(
+            status_code=422,
+            detail=f"genome_size_bp must be between {low:,} and {high:,} bp for a single "
+                   f"microbial isolate, got {genome_size_bp:,}.",
+        )
+
+
+# Read lengths per input file, so that the website preview and the analysis request
+# parse a large upload once. Keyed on path, size and mtime: a changed file is re-read.
+_LENGTHS_CACHE: dict[tuple, Any] = {}
+_LENGTHS_LOCK = threading.Lock()
+
+
+def _input_stats(path: Path):
+    from nanopore_pipeline.utils.sequence_io import compute_stats
+    st = path.stat()
+    key = (str(path.resolve()), st.st_size, st.st_mtime_ns)
+    with _LENGTHS_LOCK:
+        cached = _LENGTHS_CACHE.get(key)
+    if cached is None:
+        cached = compute_stats(path)
+        with _LENGTHS_LOCK:
+            _LENGTHS_CACHE.clear()          # one entry is enough for one analyst
+            _LENGTHS_CACHE[key] = cached
+    return cached
+
+
+def _auto_decision(path: Path, sample_composition: str, genome_size_bp: Optional[int]):
+    """The automatic decision with exactly the inputs AssemblyStep uses."""
+    from nanopore_pipeline.assembly.selector import choose_assembler, decision_record
+    from nanopore_pipeline.utils.input_kind import classify_input
+    stats = _input_stats(path)
+    choice = choose_assembler(
+        stats.lengths, genome_size_bp,
+        input_kind=classify_input(stats.total_reads, stats.mean_read_length, stats.n50),
+    )
+    record = decision_record("auto", choice, sample_composition=sample_composition,
+                             genome_size_bp=genome_size_bp)
+    return record, stats
+
+
+def _assembler_available(assembler: str) -> bool:
+    from nanopore_pipeline.assembly.flye_wrapper import FlyeAssembler
+    from nanopore_pipeline.assembly.unicycler_wrapper import UnicyclerAssembler
+    return (FlyeAssembler()._check_flye_installed() if assembler == "flye"
+            else UnicyclerAssembler.is_available())
+
+
+def _stored_assembly_decision(sample_name: str) -> Optional[dict]:
+    import json
+    from nanopore_pipeline.reporter.visualisation import ASSEMBLY_DECISION_SUFFIX
+    path = Path(settings.RESULTS_DIR) / f"{sample_name}{ASSEMBLY_DECISION_SUFFIX}"
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        logger.warning("Unreadable assembly decision file %s", path)
+        return None
 
 
 def _risk_level_for(sample_id: int) -> Optional[str]:
@@ -309,6 +489,8 @@ def list_samples() -> list[SampleSummaryOut]:
                 created_at=_iso(s.created_at), risk_level=_risk_level_for(s.id),
             )
             for s in rows
+            if not (s.provenance or {}).get('staged_workflow')
+            or s.provenance['staged_workflow'].get('status') == 'complete'
         ]
     finally:
         session.close()
@@ -325,6 +507,11 @@ def get_sample(sample_id: int) -> SampleDetailOut:
         amr = (session.query(AlignmentHit)
                .filter(AlignmentHit.sample_id == sample_id,
                        AlignmentHit.hit_type == "AMR").count())
+        staged = (s.provenance or {}).get('staged_workflow') or {}
+        if staged and not staged.get('run_virulence'):
+            vf = None
+        if staged and not staged.get('run_amr'):
+            amr = None
         return SampleDetailOut(
             id=s.id, sample_name=s.sample_name, file_path=s.file_path,
             source_format=s.source_format, total_reads=s.total_reads,
@@ -332,62 +519,233 @@ def get_sample(sample_id: int) -> SampleDetailOut:
             n50=s.n50, mean_gc_content=s.mean_gc_content,
             created_at=_iso(s.created_at), risk_level=_risk_level_for(s.id),
             hit_counts={"virulence": vf, "amr": amr}, provenance=s.provenance,
+            assembly_decision=_stored_assembly_decision(s.sample_name),
         )
     finally:
         session.close()
 
 
-@router.post("/samples/upload", status_code=201, response_model=SampleDetailOut)
-async def upload_sample(file: UploadFile = File(...)) -> SampleDetailOut:
-    name = Path(file.filename or "upload").name
-    stem = Path(name[:-3] if name.endswith(".gz") else name)
-    if stem.suffix.lower() not in ACCEPTED_SUFFIXES:
+class _UploadSink:
+    """Receives one multipart body and streams the ``file`` part to a ``.part`` file.
+
+    The body is parsed incrementally (python-multipart callbacks) as it arrives, so the
+    file is neither held in memory nor first spooled to the OS temp directory, which
+    ``UploadFile`` does and which would need twice the disk space for a large run.
+    """
+
+    def __init__(self, dest_dir: Path, max_bytes: int) -> None:
+        self.dest_dir, self.max_bytes = dest_dir, max_bytes
+        self.partial: Optional[Path] = None
+        self.base = self.suffix = ""
+        self.claims_gzip = False
+        self.size = 0
+        self._fh = None
+        self._in_file = False
+        self._headers: dict[bytes, bytes] = {}
+        self._field = self._value = b""
+        self._other_bytes = 0
+        self._next_disk_check = _DISK_RECHECK_BYTES
+        self.complete = False
+        self.file_complete = False
+
+    def callbacks(self) -> dict:
+        return {
+            "on_part_begin": self._part_begin,
+            "on_header_field": self._header_field,
+            "on_header_value": self._header_value,
+            "on_header_end": self._header_end,
+            "on_headers_finished": self._headers_finished,
+            "on_part_data": self._part_data,
+            "on_part_end": self._part_end,
+            "on_end": self._end,
+        }
+
+    def _part_begin(self) -> None:
+        self._headers, self._in_file = {}, False
+
+    def _header_field(self, data: bytes, start: int, end: int) -> None:
+        self._field += data[start:end]
+        if len(self._field) > 16384:
+            raise StorageError(422, "Multipart header is too large.")
+
+    def _header_value(self, data: bytes, start: int, end: int) -> None:
+        self._value += data[start:end]
+        if len(self._value) > 16384:
+            raise StorageError(422, "Multipart header is too large.")
+
+    def _header_end(self) -> None:
+        self._headers[self._field.strip().lower()] = self._value.strip()
+        self._field = self._value = b""
+
+    def _headers_finished(self) -> None:
+        _, params = parse_options_header(self._headers.get(b"content-disposition"))
+        if params.get(b"name") != b"file":
+            return
+        if self.partial is not None:
+            raise StorageError(422, "Send exactly one file in the form field 'file'.")
+        filename = params.get(b"filename")
+        if not filename:
+            raise StorageError(422, "The form field 'file' carries no file name.")
+        self.base, self.suffix, self.claims_gzip = sample_storage.split_sequence_name(
+            filename.decode("utf-8", errors="replace"))
+        fd, self.partial = sample_storage.open_partial(self.dest_dir, "upload")
+        self._fh = open(fd, "wb")
+        self._in_file = True
+
+    def _part_data(self, data: bytes, start: int, end: int) -> None:
+        n = end - start
+        if not self._in_file:
+            self._other_bytes += n
+            if self._other_bytes > _MAX_OTHER_FIELD_BYTES:
+                raise StorageError(422, "Unexpected form fields; send only 'file'.")
+            return
+        self.size += n
+        if self.size > self.max_bytes:
+            raise StorageError(
+                413,
+                f"File exceeds the server's upload limit of "
+                f"{sample_storage.format_bytes(self.max_bytes)} "
+                f"(NANOPORE_MAX_UPLOAD_BYTES).",
+            )
+        self._fh.write(data[start:end])
+        if self.size >= self._next_disk_check:
+            self._next_disk_check += _DISK_RECHECK_BYTES
+            sample_storage.check_disk_space(self.dest_dir, 0)
+
+    def _part_end(self) -> None:
+        if self._in_file:
+            self._fh.close()
+            self._fh, self._in_file = None, False
+            self.file_complete = True
+
+    def _end(self) -> None:
+        self.complete = True
+
+    def close(self) -> None:
+        if self._fh is not None:
+            self._fh.close()
+            self._fh = None
+
+    def discard(self) -> None:
+        self.close()
+        sample_storage.remove_quietly(self.partial)
+        self.partial = None
+
+
+_UPLOAD_OPENAPI = {
+    "requestBody": {
+        "required": True,
+        "content": {"multipart/form-data": {"schema": {
+            "type": "object", "required": ["file"],
+            "properties": {"file": {
+                "type": "string", "format": "binary",
+                "description": "FASTA or FASTQ, optionally gzip-compressed (.gz).",
+            }},
+        }}},
+    },
+}
+
+
+@router.post("/samples/upload", status_code=201, response_model=SampleDetailOut,
+             openapi_extra=_UPLOAD_OPENAPI,
+             responses={413: {"description": "File larger than MAX_UPLOAD_BYTES"},
+                        415: {"description": "Not a FASTA/FASTQ (optionally .gz) file"},
+                        507: {"description": "Not enough free disk space"}})
+async def upload_sample(request: Request) -> SampleDetailOut:
+    """Stream one read file to disk, validate it, then register a new sample.
+
+    Size and free disk are checked from ``Content-Length`` before any byte is
+    written, and again while writing. The file gets a name no existing file has and
+    the sample a name no existing sample has; nothing is overwritten or reused.
+    """
+    ctype, params = parse_options_header(request.headers.get("content-type"))
+    boundary = params.get(b"boundary")
+    if ctype != b"multipart/form-data" or not boundary:
         raise HTTPException(
-            status_code=415,
-            detail=f"Unsupported extension {stem.suffix!r}; expected one of "
-                   f"{sorted(ACCEPTED_SUFFIXES)} (optionally .gz)",
-        )
+            status_code=422,
+            detail="Send the file as multipart/form-data in a form field named 'file'.")
 
-    dest_dir = Path(settings.SAMPLES_DIR)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / name
-
-    size = 0
-    with dest.open("wb") as out:
-        while chunk := await file.read(1024 * 1024):
-            size += len(chunk)
-            if size > MAX_UPLOAD_BYTES:
-                out.close()
-                dest.unlink(missing_ok=True)
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"File exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit",
-                )
-            out.write(chunk)
-
-    fmt = _detect_format(dest)
-    if fmt is None:
-        dest.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=415,
-            detail="Content is neither FASTA nor FASTQ (first record starts with "
-                   "neither '>' nor '@')",
-        )
-
-    from nanopore_pipeline.api.endpoints import _get_db
-    sample = _get_db().register_sample(name=dest.stem, file_path=str(dest))
-
-    # register_sample does not accept source_format, so record the detected format
-    # directly. It must be stored rather than re-derived on read: the detection is the
-    # only evidence of what the file actually contains (F1).
-    session = _session()
+    dest_dir = sample_storage.samples_dir()
+    max_bytes = settings.MAX_UPLOAD_BYTES
     try:
-        row = session.get(Sample, sample.id)
-        row.source_format = fmt
-        session.commit()
-    finally:
-        session.close()
-    return get_sample(sample.id)
+        declared = int(request.headers["content-length"]) \
+            if "content-length" in request.headers else None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid Content-Length header.")
+    try:
+        if declared is not None and declared > max_bytes + _MULTIPART_OVERHEAD_BYTES:
+            raise StorageError(
+                413,
+                f"File is about {sample_storage.format_bytes(declared)}; the server's "
+                f"upload limit is {sample_storage.format_bytes(max_bytes)} "
+                f"(NANOPORE_MAX_UPLOAD_BYTES).",
+            )
+        sample_storage.check_disk_space(dest_dir, declared or 0)
+    except StorageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    sink = _UploadSink(dest_dir, max_bytes)
+    final: Optional[Path] = None
+    try:
+        parser = MultipartParser(boundary, sink.callbacks())
+        async for chunk in request.stream():
+            parser.write(chunk)
+        parser.finalize()
+        sink.close()
+        if not sink.complete or not sink.file_complete:
+            raise StorageError(422, "Incomplete multipart upload; no sample was registered.")
+        if sink.partial is None:
+            raise StorageError(422, "No file received in the form field 'file'.")
+
+        is_gzip = sample_storage.has_gzip_magic(sink.partial)
+        if sink.claims_gzip and not is_gzip:
+            raise StorageError(415, "The file name ends in .gz but the content is not "
+                                    "gzip-compressed.")
+        fmt = sample_storage.detect_sequence_format(sink.partial)
+        if fmt is None:
+            raise StorageError(415, "Content is neither FASTA nor FASTQ (first record "
+                                    "starts with neither '>' nor '@')")
+        # Keep the .gz suffix truthful: gzip content always ends in .gz on disk.
+        suffix = sink.suffix + (".gz" if is_gzip else "")
+        final = sample_storage.finalize(sink.partial, dest_dir, sink.base, suffix)
+        sink.partial = None
+        # The detected format is stored, not re-derived on read: the detection is the
+        # only evidence of what the file actually contains (F1).
+        sample_id = sample_storage.register_new_sample(sink.base, final, fmt)
+    except StorageError as exc:
+        sink.discard()
+        sample_storage.remove_quietly(final)
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    except MultipartParseError as exc:
+        sink.discard()
+        raise HTTPException(status_code=422, detail=f"Malformed multipart body: {exc}") from exc
+    except ClientDisconnect:
+        sink.discard()
+        logger.info("Upload cancelled by the client; partial file removed")
+        raise HTTPException(status_code=400, detail="Upload cancelled by the client.")
+    except BaseException:
+        sink.discard()
+        sample_storage.remove_quietly(final)
+        raise
+    return get_sample(sample_id)
+
+
+class StorageOut(BaseModel):
+    samples_dir: str
+    max_upload_bytes: int
+    disk_free_reserve_bytes: int
+    free_disk_bytes: int
+    # Leftover hidden .part files (a server stopped mid-transfer); not removed
+    # automatically because a transfer may still be writing them.
+    partial_files: int
+    partial_bytes: int
+
+
+@router.get("/storage", response_model=StorageOut)
+def storage_info() -> StorageOut:
+    """Upload/import limits and free disk space, so the website shows the server's real
+    limits instead of a copy that can drift."""
+    return StorageOut(**sample_storage.storage_summary())
 
 
 @router.post("/samples/{sample_id}/analyse", status_code=202, response_model=JobOut)
@@ -406,18 +764,27 @@ def analyse_sample(sample_id: int, request: AnalyseRequest | None = None) -> Job
             detail=f"Sample {sample_id} has no readable file at {file_path!r}",
         )
 
-    if request.assembler != "none":
-        from nanopore_pipeline.assembly.flye_wrapper import FlyeAssembler
-        from nanopore_pipeline.assembly.unicycler_wrapper import UnicyclerAssembler
+    _check_auto_request(request.assembler, request.sample_composition, request.genome_size_bp)
+    if request.assembler == "auto":
+        # Decide now, so the job shows the decision from the start and an unavailable
+        # tool is reported before a job exists. AssemblyStep recomputes it from the
+        # reads it parses and fails rather than run a different assembler.
+        decision, _ = _auto_decision(Path(file_path), request.sample_composition,
+                                     request.genome_size_bp)
+    else:
+        from nanopore_pipeline.assembly.selector import decision_record
+        decision = decision_record(request.assembler)
+    selected = decision["selected"]
 
-        available = (FlyeAssembler()._check_flye_installed()
-                     if request.assembler == "flye" else UnicyclerAssembler.is_available())
-        if not available:
-            raise HTTPException(
-                status_code=503,
-                detail=f"{request.assembler.capitalize()} is not installed on the server. "
-                       "Choose an available assembler or no assembly.",
-            )
+    if selected != "none" and not _assembler_available(selected):
+        prefix = ("Automatic selection chose "
+                  f"{selected.capitalize()} ({decision['reason']}), but it"
+                  if request.assembler == "auto" else selected.capitalize())
+        raise HTTPException(
+            status_code=503,
+            detail=f"{prefix} is not installed on the server. "
+                   "Choose an available assembler or no assembly.",
+        )
 
     def work(job) -> dict:
         from nanopore_pipeline.pipeline.config import PipelineConfig
@@ -431,19 +798,61 @@ def analyse_sample(sample_id: int, request: AnalyseRequest | None = None) -> Job
             min_gene_coverage=request.min_coverage,
             assembler=request.assembler,
             assembly_fallback=False,
-            require_assembly_success=request.assembler != "none",
+            require_assembly_success=selected != "none",
+            sample_composition=request.sample_composition,
+            genome_size_bp=request.genome_size_bp,
+            expected_auto_assembler=selected if request.assembler == "auto" else None,
         )
         def report_stage(stage: str) -> None:
-            # Registration shares the statistics/assembly progress interval.
-            if stage != "sample_registration":
-                jobs.advance(job, stage)
+            # Registration shares the statistics/assembly progress interval. An automatic
+            # "no assembly" decision still enters AssemblyStep, but there is nothing to show.
+            if stage == "sample_registration" or (
+                    stage == "assembly" and request.assembler == "auto" and selected == "none"):
+                return
+            jobs.advance(job, stage)
 
         result = PipelineRunner().run(config, on_stage=report_stage)
+        # The pipeline's own record (with the assembly outcome) replaces the preview.
+        if getattr(result, "assembly_decision", None):
+            jobs.set_assembly(job, result.assembly_decision)
         return {"status": getattr(result, "status", "unknown"),
                 "report_path": str(getattr(result, "report_path", "") or "")}
 
     job = jobs.submit(sample_id, work)
+    jobs.set_initial_assembly(job, decision)
     return JobOut(**job.as_dict())
+
+
+@router.get("/samples/{sample_id}/assembly-decision", response_model=AssemblyPreviewOut)
+def preview_assembly_decision(
+    sample_id: int,
+    sample_composition: Literal["single_isolate", "mixed_or_unknown"] = Query(...),
+    genome_size_bp: Optional[int] = Query(default=None),
+) -> AssemblyPreviewOut:
+    """What assembler='auto' would choose for this sample, without running anything.
+
+    Uses the same function and inputs as the analysis itself, so the decision shown here
+    is the one the pipeline makes (it refuses to run a different one).
+    """
+    _check_auto_request("auto", sample_composition, genome_size_bp)
+    session = _session()
+    try:
+        sample = _sample_or_404(session, sample_id)
+        file_path = sample.file_path
+    finally:
+        session.close()
+    if not file_path or not Path(file_path).exists():
+        raise HTTPException(
+            status_code=400,
+            detail=f"Sample {sample_id} has no readable file at {file_path!r}",
+        )
+    decision, stats = _auto_decision(Path(file_path), sample_composition, genome_size_bp)
+    selected = decision["selected"]
+    return AssemblyPreviewOut(
+        **decision,
+        selected_tool_available=None if selected == "none" else _assembler_available(selected),
+        total_bases=stats.total_bases, total_reads=stats.total_reads,
+    )
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)
@@ -459,11 +868,23 @@ def get_classification(sample_id: int) -> dict:
     from nanopore_pipeline.api.endpoints import _get_classifier
     session = _session()
     try:
-        _sample_or_404(session, sample_id)
+        sample = _sample_or_404(session, sample_id)
+        staged = _require_complete_search(sample)
+        if not staged:
+            from nanopore_pipeline.models.database import ClassificationResult
+            has_hits = session.query(AlignmentHit).filter_by(sample_id=sample_id).first() is not None
+            has_classification = session.query(ClassificationResult).filter_by(sample_id=sample_id).first() is not None
+            if not has_hits and not has_classification:
+                raise HTTPException(status_code=409, detail='No completed analysis is available for this sample.')
     finally:
         session.close()
     try:
-        return _get_classifier().classify_sample(sample_id).as_dict()
+        result = _get_classifier().classify_sample(sample_id, persist=False).as_dict()
+        if staged.get('searched') == 'contigs':
+            result['input_kind'] = 'assembly'
+            result['abundance_interpretable'] = False
+            result['caveats'].append('Searched assembled contigs; abundance is not interpretable and genes missing from the assembly may still be present in the original sample.')
+        return result
     except ValueError as exc:
         # e.g. read statistics absent — a precondition failure, not a server fault.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -479,7 +900,10 @@ def get_hits(
     hit_type = "VF" if type == "virulence" else "AMR"
     session = _session()
     try:
-        _sample_or_404(session, sample_id)
+        sample = _sample_or_404(session, sample_id)
+        staged = (sample.provenance or {}).get('staged_workflow') or {}
+        if staged and not staged.get('run_virulence' if type == 'virulence' else 'run_amr'):
+            raise HTTPException(status_code=409, detail='This database was not searched in this workflow.')
         q = (session.query(AlignmentHit)
              .filter(AlignmentHit.sample_id == sample_id,
                      AlignmentHit.hit_type == hit_type))
@@ -540,7 +964,9 @@ def compare(sample_ids: str = Query(..., description="Comma-separated sample ids
         samples = []
         kinds = []
         for s in rows:
-            kind = classify_input(s.total_reads, s.mean_read_length, s.n50)
+            staged = _require_complete_search(s)
+            kind = ('assembly' if staged.get('searched') == 'contigs' else
+                    classify_input(s.total_reads, s.mean_read_length, s.n50))
             kinds.append(kind)
             samples.append({"id": s.id, "name": s.sample_name, "input_kind": kind})
     finally:
@@ -602,6 +1028,7 @@ def get_report(sample_id: int, format: Literal["html", "json"] = "html"):
     session = _session()
     try:
         sample = _sample_or_404(session, sample_id)
+        _require_complete_search(sample)
         name = sample.sample_name
     finally:
         session.close()
@@ -617,8 +1044,27 @@ def get_report(sample_id: int, format: Literal["html", "json"] = "html"):
     for suffix in ("_risk_dashboard.html", "_profile.html"):
         candidate = results_dir / f"{name}{suffix}"
         if candidate.exists():
-            return HTMLResponse(candidate.read_text())
+            # Legacy artefacts are named by sample, not by run. They can survive a
+            # later failed or zero-hit run, and older dashboards used a default risk
+            # value. Make that limitation visible until reports have run provenance.
+            content = candidate.read_text()
+            warning = ('<div role="alert" style="padding:16px;background:#fff3cd;'
+                       'color:#332701;font:16px sans-serif">'
+                       '<strong>Saved report: run identity not verified.</strong> '
+                       'This file may not reflect the latest analysis. Older reports may '
+                       'show an incorrect risk score. Compare it with the sample results; '
+                       'freshness cannot be established from this file.</div>')
+            if '<body>' in content:
+                content = content.replace('<body>', '<body>' + warning, 1)
+            else:
+                content = warning + content
+            return HTMLResponse(content)
     raise HTTPException(
         status_code=404,
         detail=f"No rendered report for sample {sample_id}; run the analysis first",
     )
+
+
+from nanopore_pipeline.api.staged_workflow import router as staged_workflow_router
+
+router.include_router(staged_workflow_router)

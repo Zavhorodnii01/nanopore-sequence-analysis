@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import type { JobStage, JobState } from '../types/api';
 import { formatStage, formatTimestamp } from '../utils/format';
+import { AssemblyDecisionView } from './AssemblyDecisionView';
 import { ErrorNotice } from './ErrorNotice';
 
 export interface JobProgressProps {
@@ -9,7 +10,8 @@ export interface JobProgressProps {
   readonly pollError?: string | null;
   /** True while the poller is running. */
   readonly polling?: boolean;
-  /** Include the optional assembly stage only when it was requested. */
+  /** Include the optional assembly stage only when it was requested. The job's own
+   *  `assembly` decision, when present, takes precedence. */
   readonly assemblyEnabled?: boolean;
   readonly onDismiss?: (() => void) | undefined;
 }
@@ -60,8 +62,13 @@ export function JobProgress({
   }
 
   const percent = Math.max(0, Math.min(100, job.progress * 100));
+  // The server's decision (automatic or not) says whether an assembler actually runs.
+  const assemblyRuns =
+    job.assembly !== undefined && job.assembly !== null
+      ? job.assembly.selected !== 'none'
+      : assemblyEnabled;
   const stages = STAGES.filter(
-    (stage) => stage !== 'assembly' || assemblyEnabled || job.stage === 'assembly',
+    (stage) => stage !== 'assembly' || assemblyRuns || job.stage === 'assembly',
   );
   const activeIndex = stages.indexOf(job.stage);
   const failed = job.status === 'failed' || job.status === 'cancelled';
@@ -121,6 +128,15 @@ export function JobProgress({
           </button>
         ) : null}
       </div>
+
+      {job.assembly !== undefined && job.assembly !== null ? (
+        <div style={{ marginTop: 8 }}>
+          <AssemblyDecisionView
+            decision={job.assembly}
+            title={succeeded ? 'Assembly in this run' : 'Assembly decision for this run'}
+          />
+        </div>
+      ) : null}
 
       {job.error !== null ? (
         <div style={{ marginTop: 8 }}>

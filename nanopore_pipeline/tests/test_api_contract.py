@@ -497,7 +497,9 @@ class TestLegacyRoutesStillExecute:
     def test_legacy_report_renders_html(self, client):
         r = client.get("/report/sample_a")
         assert r.status_code == 200, r.text
-        assert r.text.lstrip().lower().startswith("<html")
+        # Plotly 7 emits "<!doctype html>\n<html>"; older versions start at "<html".
+        body = re.sub(r"^\s*<!doctype[^>]*>", "", r.text, flags=re.I).lstrip().lower()
+        assert body.startswith("<html")
 
     def test_legacy_report_json_export_discloses_interpretability(
         self, client, tmp_path, monkeypatch

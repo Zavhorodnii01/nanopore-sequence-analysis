@@ -21,6 +21,11 @@ def _slice_fasta(tmp_path: Path, n_bp: int) -> Path:
 
 @pytest.mark.skipif(not MRSA.exists(), reason="MRSA reference not present")
 class TestGeneCalling:
+    @pytest.fixture(autouse=True)
+    def _needs_pyrodigal(self):
+        # pyrodigal is an optional pLM dependency (requirements-plm.txt)
+        pytest.importorskip("pyrodigal")
+
     def test_proteins_have_no_stop_and_valid_coordinates(self, tmp_path):
         genes = call_genes(_slice_fasta(tmp_path, 200_000))
         assert len(genes) > 100                      # ~1 gene per kb in bacteria

@@ -211,6 +211,9 @@ def parse_card_header(header: str) -> CARDAnnotation:
 # ─────────────────────────────────────────────────────────────────────────────
 
 _OWL_NS = "{http://www.w3.org/2002/07/owl#}"
+_RDF_NS = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
+_RDFS_NS = "{http://www.w3.org/2000/01/rdf-schema#}"
+_OBO_NS = "{http://purl.obolibrary.org/obo/}"
 _ARO_IRI = re.compile(r"(ARO_\d+)")
 
 # Object properties used for drug-class inference.
@@ -259,7 +262,7 @@ def _iri_to_aro(iri: str | None) -> str | None:
 
 @dataclass
 class AROOntology:
-    """In-memory view of the Antibiotic Resistance Ontology (OWL2/XML)."""
+    """In-memory view of the Antibiotic Resistance Ontology (OWL2/XML or RDF/XML)."""
 
     labels: dict[str, str] = field(default_factory=dict)
     definitions: dict[str, str] = field(default_factory=dict)
@@ -270,10 +273,80 @@ class AROOntology:
     # ── construction ────────────────────────────────────────────────────────
     @classmethod
     def from_owl(cls, path: Path | str) -> "AROOntology":
-        """Parse the ARO OWL2/XML release published at github.com/arpcard/aro."""
+        """Parse an ARO OWL release, in either serialisation.
+
+        * OWL2/XML (``<Ontology>`` root with ``AnnotationAssertion`` / ``SubClassOf``
+          axioms), as published at github.com/arpcard/aro.
+        * RDF/XML (``<rdf:RDF>`` root), the form of the ``aro.owl`` that ships inside
+          the CARD download (4.0.2 and later). Labels, definitions, named
+          ``subClassOf`` parents and ``owl:Restriction`` relations are read directly.
+        """
         path = Path(path)
         onto = cls(source_path=path)
         root = ET.parse(path).getroot()
+
+        if root.tag == f"{_RDF_NS}RDF":
+            onto._load_rdfxml(root)
+        else:
+            onto._load_owl2xml(root)
+
+        logger.info(
+            "Loaded ARO from %s: %d labelled terms, %d subClassOf edges, %d relations",
+            path.name, len(onto.labels), sum(len(v) for v in onto.parents.values()),
+            sum(len(v) for v in onto.restrictions.values()),
+        )
+        return onto
+
+    def _load_rdfxml(self, root: ET.Element) -> None:
+        """Read ARO labels, definitions, parents and restrictions from RDF/XML.
+
+        Counting rules match the earlier RDF/XML to OWL2/XML projection used for the
+        2026-10-30 seed (9,030 labels, 9,146 parents, 5,752 restrictions on CARD
+        4.0.2): only ARO subjects are kept, parents and restriction fillers that are
+        not ARO terms (BFO, RO, ...) are dropped, and a restriction needs an ARO
+        property and an ARO filler.
+        """
+        about = f"{_RDF_NS}about"
+        resource = f"{_RDF_NS}resource"
+        label_tag = f"{_RDFS_NS}label"
+        definition_tag = f"{_OBO_NS}IAO_0000115"
+        subclass_tag = f"{_RDFS_NS}subClassOf"
+        for node in root:
+            term = _iri_to_aro(node.get(about))
+            if not term:
+                continue
+            for lab in node.findall(label_tag):
+                if lab.text is not None:
+                    self.labels[term] = lab.text
+            for definition in node.findall(definition_tag):
+                if definition.text is not None:
+                    self.definitions[term] = definition.text
+            if node.tag != f"{_OWL_NS}Class":
+                continue
+            for sub in node.findall(subclass_tag):
+                parent_iri = sub.get(resource)
+                if parent_iri:
+                    parent = _iri_to_aro(parent_iri)
+                    if parent:
+                        self.parents[term].append(parent)
+                    continue
+                rest = sub.find(f"{_OWL_NS}Restriction")
+                if rest is None:
+                    continue
+                prop = rest.find(f"{_OWL_NS}onProperty")
+                filler = rest.find(f"{_OWL_NS}someValuesFrom")
+                if filler is None:
+                    filler = rest.find(f"{_OWL_NS}allValuesFrom")
+                if prop is None or filler is None:
+                    continue
+                prop_term = _iri_to_aro(prop.get(resource))
+                filler_term = _iri_to_aro(filler.get(resource))
+                if prop_term and filler_term:
+                    self.restrictions[term].append((prop_term, filler_term))
+
+    def _load_owl2xml(self, root: ET.Element) -> None:
+        """Read ARO from the OWL2/XML serialisation."""
+        onto = self
 
         for ann in root.iter(f"{_OWL_NS}AnnotationAssertion"):
             prop = subject = literal = None
@@ -312,13 +385,6 @@ class AROOntology:
                     filler = _iri_to_aro(sub[1].get("IRI"))
                     if prop_term and filler:
                         onto.restrictions[child_term].append((prop_term, filler))
-
-        logger.info(
-            "Loaded ARO from %s: %d labelled terms, %d subClassOf edges, %d relations",
-            path.name, len(onto.labels), sum(len(v) for v in onto.parents.values()),
-            sum(len(v) for v in onto.restrictions.values()),
-        )
-        return onto
 
     # ── queries ─────────────────────────────────────────────────────────────
     def label(self, term: str) -> str | None:

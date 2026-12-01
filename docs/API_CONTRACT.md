@@ -53,15 +53,117 @@ Returns `201` with the `GET /api/samples/{id}` body.
 Errors: `415` if the content is neither FASTA nor FASTQ; `413` if oversized;
 `507` if insufficient disk space; `422` for incomplete multipart uploads.
 
+### Public ENA run import
+
+Reads of a public run can be imported by accession. Only the fixed ENA endpoints
+and the allow-listed file host (`NANOPORE_ENA_ALLOWED_FILE_HOSTS`, default
+`ftp.sra.ebi.ac.uk`) are contacted. A pasted ENA browser link is parsed for the
+run accession and is never requested itself.
+
+* `GET /api/ena/preview?source=DRR198813` looks up a run accession or an ENA run-page
+  link and returns metadata, file name and size, MD5, `problems`, `existing_samples`,
+  free disk space, and `importable`, `within_limit` and `fits_on_disk`. It does not
+  download reads.
+* `POST /api/ena/imports` with `{"source": "DRR198813", "allow_duplicate": false}`
+  re-reads the metadata and starts a download. Returns `202` with the import
+  (`import_id`, `accession`, `status`, `bytes_done`, `bytes_total`, `progress`,
+  `file_name`, `source_url`, `error`, `sample_id`, `cancel_requested`, `organism`,
+  `platform` and timestamps). `404` no such public run, `409` a sample with that
+  accession already exists (resend with `allow_duplicate: true` to download again,
+  or the import is already running), `413` larger than the limit, `422` not a run
+  or not importable, `502` ENA unavailable or an unsafe answer, `507` not enough
+  free disk space.
+* `GET /api/ena/imports` lists the imports known to this server process, and
+  `GET /api/ena/imports/{id}` returns one (`404` if unknown or forgotten).
+  `POST /api/ena/imports/{id}/cancel` cancels one.
+
+By default only runs on the `OXFORD_NANOPORE` platform
+(`NANOPORE_ENA_ALLOWED_PLATFORMS`) with exactly one ENA FASTQ file whose size and MD5
+ENA states are importable. The file is written under `SAMPLES_DIR/ena`, checked
+against the stated size and MD5, and registered as a sample (provenance records the
+accession) only after the check passes; a failed or cancelled download leaves no
+sample. Downloads consume local disk. Import jobs are held in memory and a server
+restart interrupts them. The default import limit is 64 GiB and can be configured
+with `NANOPORE_ENA_MAX_DOWNLOAD_BYTES`; `GET /api/storage` reports it as
+`ena_max_download_bytes`.
+
 ### `POST /api/samples/{sample_id}/analyse`
-Body: `{"tool": "blastn", "min_identity": 70.0, "min_coverage": 60.0,
-        "run_virulence": true, "run_amr": true, "assembler": "none"}` (all optional).
-`assembler` accepts `none` (default, search input directly), `flye`, or `unicycler`.
-Choose assembly for sequencing reads; leave it off for reference genomes or already
-assembled sequences. The selected tool assembles the input before reference alignment.
-Unavailable assemblers return `503` before a job is created. Assembly failure fails
-the job before alignment; there is no silent fallback to another assembler or raw reads.
-Returns `202` with `{"job_id": "uuid", "sample_id": 1, "status": "queued"}`.
+Body (all fields optional):
+```json
+{"tool": "blastn", "min_identity": 70.0, "min_coverage": 60.0,
+ "run_virulence": true, "run_amr": true,
+ "assembler": "none", "sample_composition": null, "genome_size_bp": null}
+```
+`tool` is `blastn` only. `min_identity` and `min_coverage` are percentages in
+0--100; when omitted the server settings apply.
+
+`assembler` is one of `none` (default, search the input directly), `flye`,
+`unicycler` or `auto`. Choose assembly for sequencing reads; leave it off for
+reference genomes or already assembled sequences. The selected tool assembles the
+input before reference alignment. Assembly failure fails the job before alignment;
+there is no silent fallback to another assembler or to the raw reads. A selected
+assembler that is not installed returns `503` before a job is created.
+
+`assembler: "auto"` lets the server choose from the estimated coverage of the
+reads it would pass to an assembler (reads of at least
+`ASSEMBLY_MIN_READ_LENGTH`, 1000 bp, divided by the genome size). It needs
+`sample_composition`:
+
+| `sample_composition` | `genome_size_bp` | Result |
+|---|---|---|
+| `single_isolate` | required, 100,000 to 20,000,000 | Coverage is estimated and the rule below is applied. |
+| `mixed_or_unknown` | must be omitted | No assembly: the raw reads are searched, because the coverage of a single genome cannot be estimated. |
+
+Rule for a single isolate (cut-offs in `config/settings.py`): estimated coverage
+below 10x selects `none`, from 10x up to (not including) 25x selects `flye`
+(isolate mode, `--genome-size` taken from `genome_size_bp`), and 25x or above
+selects `unicycler`. An input that already looks assembled (few, very long
+sequences) selects `none` whatever the coverage. The cut-offs are provisional:
+they come from one coverage titration of one *E. coli* O157:H7 run, one run per
+coverage level, and are not validated on other species, chemistries or clinical
+samples. Every automatic decision carries `provisional: true` and the wording in
+`threshold_basis`. `sample_composition` and `genome_size_bp` are accepted only
+with `assembler: "auto"`; sending them with another value returns `422`, as do a
+missing `sample_composition`, a missing or out-of-range `genome_size_bp` for a
+single isolate, and a `genome_size_bp` for a mixed or unknown sample. The
+decision is made when the request arrives and the pipeline recomputes it from the
+parsed reads; it fails the job rather than run a different assembler.
+
+Returns `202` with `{"job_id": "uuid", "sample_id": 1, "status": "queued",
+"stage": ..., "progress": ..., "assembly": {...}}`. `assembly` is the decision
+record described under [Assembly decision record](#assembly-decision-record).
+
+### `GET /api/samples/{sample_id}/assembly-decision?sample_composition=&genome_size_bp=`
+Shows what `assembler: "auto"` would choose for the sample without starting a job.
+`sample_composition` (`single_isolate` or `mixed_or_unknown`) is required;
+`genome_size_bp` follows the same rules as above (`422` otherwise). It uses the
+same function and inputs as the analysis. The response is the decision record plus
+`selected_tool_available` (`null` when no assembler is selected, otherwise whether
+the tool is installed on the server), `total_bases` and `total_reads`. `404` for
+an unknown sample, `400` when the sample file is not readable.
+
+### Assembly decision record
+Returned in `JobOut.assembly`, in `GET /api/samples/{id}` as `assembly_decision`
+(read from the decision saved with the report, `null` before such a run), and by
+the two preview routes.
+```json
+{"requested": "auto", "selected": "flye", "decided_by": "automatic",
+ "sample_composition": "single_isolate", "genome_size_bp": 5500000,
+ "estimated_coverage": 14.2, "assembler_input_bases": 78100000,
+ "min_read_length": 1000,
+ "reason": "estimated coverage 14.2x is between the provisional 10x and 25x cut-offs",
+ "thresholds": {"min_assembly_coverage": 10.0, "unicycler_min_coverage": 25.0},
+ "provisional": true, "threshold_basis": "Provisional research thresholds. ...",
+ "flye_mode": "isolate", "flye_genome_size": "5.5m",
+ "outcome": {"status": "...", "searched": "contigs", "contigs": 3,
+             "n50": 5400000, "total_bases": 5500000, "error": null}}
+```
+`requested` is `none|flye|unicycler|auto` and `selected` is `none|flye|unicycler`.
+`decided_by` is `automatic` or `user`. For a user choice the automatic-only fields
+(`sample_composition`, `genome_size_bp`, `estimated_coverage`,
+`assembler_input_bases`, `thresholds`, `threshold_basis`) are `null` and
+`provisional` is `false`. `outcome` is `null` until the run has finished the
+assembly step.
 
 ### `GET /api/jobs/{job_id}`
 ```json
@@ -183,6 +285,88 @@ the omission of the fields.
 ### `GET /api/samples/{sample_id}/report?format=html|json`
 Returns the rendered report. `format=json` returns the same data the HTML is
 built from, so the frontend can render it natively.
+
+## Staged workflow
+
+The website runs an analysis in separate steps, so the user can look at the
+statistics before choosing the assembly and the databases. The routes below belong
+to `nanopore_pipeline/api/staged_workflow.py`. State is held in server memory only
+and is lost on restart (the next request for a lost workflow returns `404`). Each
+workflow gets its own result sample, so its alignments never replace the hits of
+the source sample. Request bodies reject unknown fields (`422`).
+
+### `POST /api/samples/{sample_id}/workflows`
+Body (optional): `{"result_name": "T4 - MRSA252"}`. `result_name` is at most 100
+characters, may contain letters, digits, spaces and `. , : ( ) + -` (and the
+middle dot and en/em dash), and must not start with a dot. When omitted the result
+sample is named `workflow_<sample id>_<workflow id>`. Returns `201` with the
+workflow snapshot. `404` unknown sample, `400` unreadable input file, `409` when
+a sample with that name already exists, `422` for an invalid name.
+
+Workflow snapshot (returned by every route in this section):
+```json
+{"workflow_id": "uuid", "sample_id": 1, "status": "idle", "stage": null,
+ "statistics": null, "assembly": null, "alignment": null, "error": null}
+```
+`status` is `idle`, `running` or `failed`. `stage` is `statistics`, `assembly` or
+`alignment` while running and after the last step that ran. `statistics` holds the
+read statistics once calculated, `assembly` the decision record (see above), and
+`alignment` holds
+`{"result_sample_id", "searched": "contigs|input sequences", "virulence_hits",
+"amr_hits", "report_path", "notice"}` (a hit count is `null` for a database that
+was not searched). `error` is set when `status` is `failed`; a failed workflow
+cannot be continued, start a new one.
+
+### `GET /api/workflows/{workflow_id}`
+Returns the snapshot. `404` for an unknown workflow.
+
+### `POST /api/workflows/{workflow_id}/statistics`
+Starts the statistics step. `202` with the snapshot. `409` if the workflow is
+running or failed, or the statistics were already calculated.
+
+### `GET /api/workflows/{workflow_id}/assembly-decision?sample_composition=&genome_size_bp=`
+What `assembler: "auto"` would choose, using the statistics of this workflow.
+Same parameters and `422` rules as the sample-level route. Returns the decision
+record plus `selected_tool_available`, `total_bases` and `total_reads`. `409`
+unless the statistics are calculated, the workflow is idle and the assembly step
+has not run, or if the input file has changed.
+
+### `POST /api/workflows/{workflow_id}/assembly`
+Body: `{"assembler": "none", "sample_composition": null, "genome_size_bp": null}`,
+with `assembler` one of `none|flye|unicycler|auto` and the same validation as
+`POST /api/samples/{id}/analyse`. Starts the assembly step (for `none` it only
+records the decision). The step requires success: an unavailable or failed
+assembler fails the workflow. `202` with the snapshot. `409` unless the
+statistics are done and no assembly was chosen yet.
+
+### `POST /api/workflows/{workflow_id}/alignment`
+Body: `{"run_virulence": true, "run_amr": true, "min_identity": null,
+"min_coverage": null}` (`blastn` is always used). At least one database must be
+selected (`422` otherwise). Searches the contigs when the assembly succeeded,
+otherwise the input sequences (FASTQ and gzip input are converted to FASTA in a
+temporary folder first). When both databases are searched it also classifies and
+writes the report. `202` with the snapshot. `409` unless the assembly step is
+done and no alignment has run.
+
+### `POST /api/workflows/{workflow_id}/run`
+Runs statistics, assembly and alignment in one request. The body is the union of
+the assembly and alignment bodies. `202` with the snapshot. `409` if any step has
+already run.
+
+### Result samples
+A result sample is created when the alignment step starts, with
+`provenance.staged_workflow` (`workflow_id`, `source_sample_id`, `status`,
+`run_virulence`, `run_amr`, `searched`, requested and effective identity and
+coverage cut-offs, `assembler`, `selected_assembler`, `sample_composition`,
+`genome_size_bp`). Its `status` is `running` until the step finishes and then
+`complete`. Consequences for the routes above:
+
+* `GET /api/samples` lists a staged result sample only once it is `complete`.
+* `GET /api/samples/{id}/classification` and `.../report` return `409` for a staged
+  sample that did not complete, or in which only one of VFDB and CARD was searched.
+* `GET /api/samples/{id}/hits?type=` returns `409` for a database that was not
+  searched in that workflow, and `GET /api/samples/{id}` reports that database's
+  `hit_counts` entry as `null`.
 
 ## The superseded unprefixed surface (deprecated)
 

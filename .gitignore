@@ -1,17 +1,38 @@
+# Python
 __pycache__/
 *.py[cod]
 .venv/
+venv/
 .pytest_cache/
 .coverage
+catboost_info/
+
+# Editors and OS
 .idea/
 .DS_Store
+
+# Secrets and local configuration
 .env
-*.db
-*.db-*
+.env.*
+
+# Data, outputs and local databases (never committed)
 /data/
 /output/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# pLM experiment artefacts (embeddings, trained models, weights)
+*.npz
+*.joblib
+*.pt
+*.pth
+
+# Frontend
 node_modules/
 dist/
 coverage/
 
+# Logs
 *.log

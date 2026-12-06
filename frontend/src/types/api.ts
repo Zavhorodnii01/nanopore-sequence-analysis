@@ -163,7 +163,28 @@ export interface AssemblyDecision {
   readonly threshold_basis: string | null;
   readonly flye_mode: string | null;
   readonly flye_genome_size: string | null;
+  /** Absent in decisions stored before these settings could be changed. */
+  readonly flye_read_type?: FlyeReadType | null;
+  /** `null` with Flye selected: Flye chose the overlap itself (never below 1,000 bp). */
+  readonly flye_min_overlap?: number | null;
+  readonly flye_iterations?: number | null;
+  /** Plain-language cautions about the chosen settings. */
+  readonly notes?: readonly string[];
   readonly outcome: AssemblyOutcome | null;
+}
+
+/** Flye's Nanopore read types: how error-prone the reads are. */
+export type FlyeReadType = 'nano-raw' | 'nano-hq' | 'nano-corr';
+export type FlyeMode = 'metagenome' | 'isolate';
+
+/** Manual Flye settings of the staged workflow; every field defaults to the evaluated run. */
+export interface FlyeOptions {
+  readonly read_type: FlyeReadType;
+  readonly mode: FlyeMode;
+  readonly genome_size_bp?: number;
+  /** `null` lets Flye choose the minimum overlap from the reads. */
+  readonly min_overlap: number | null;
+  readonly iterations: number;
 }
 
 /** `GET /api/samples/{sample_id}/assembly-decision`: the automatic decision before a run. */

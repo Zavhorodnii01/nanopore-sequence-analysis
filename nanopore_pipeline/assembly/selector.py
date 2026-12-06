@@ -99,26 +99,39 @@ def flye_genome_size_arg(genome_size_bp: int) -> str:
 
 def decision_record(requested: str, choice: Optional[AssemblerChoice] = None, *,
                     sample_composition: Optional[str] = None,
-                    genome_size_bp: Optional[int] = None) -> dict:
+                    genome_size_bp: Optional[int] = None,
+                    flye_settings: Optional[dict] = None,
+                    min_read_length: Optional[int] = None) -> dict:
     """Plain-dict description of which assembler runs and why.
 
     ``requested`` is what the user asked for ("none", "flye", "unicycler" or "auto");
-    ``choice`` is required for "auto" and ignored otherwise.
+    ``choice`` is required for "auto" and ignored otherwise. ``flye_settings`` (from
+    ``FlyeAssembler.settings_record``) and ``min_read_length`` describe a manual run
+    whose settings the user changed; without them the server defaults are recorded.
     """
     automatic = requested == "auto"
     if automatic and choice is None:
         raise ValueError("an automatic decision record needs the AssemblerChoice")
     selected = choice.assembler if automatic else requested
 
-    flye_mode = flye_genome_size = None
+    flye_mode = flye_genome_size = flye_read_type = flye_min_overlap = flye_iterations = None
     if selected == "flye":
+        flye_read_type, flye_min_overlap = settings.FLYE_READ_TYPE, settings.FLYE_MIN_OVERLAP
+        flye_iterations = settings.FLYE_ITERATIONS
         if automatic:
             # Automatic selection needs a known genome size, i.e. a single isolate, so
             # Flye runs in isolate mode (--meta is for mixtures).
             flye_mode, flye_genome_size = "isolate", flye_genome_size_arg(genome_size_bp)
+        elif flye_settings is not None:
+            flye_mode, flye_genome_size = flye_settings["mode"], flye_settings["genome_size"]
+            flye_read_type = flye_settings["read_type"]
+            flye_min_overlap = flye_settings["min_overlap"]
+            flye_iterations = flye_settings["iterations"]
         else:
             flye_mode = "metagenome" if settings.FLYE_META_MODE else "isolate"
             flye_genome_size = settings.FLYE_GENOME_SIZE
+    read_filter = (min_read_length if min_read_length is not None and not automatic
+                   else settings.ASSEMBLY_MIN_READ_LENGTH)
 
     if automatic:
         reason = choice.reason
@@ -136,7 +149,7 @@ def decision_record(requested: str, choice: Optional[AssemblerChoice] = None, *,
         "estimated_coverage": (round(choice.coverage, 2)
                                if automatic and choice.coverage is not None else None),
         "assembler_input_bases": choice.assembler_input_bases if automatic else None,
-        "min_read_length": settings.ASSEMBLY_MIN_READ_LENGTH,
+        "min_read_length": read_filter,
         "reason": reason,
         "thresholds": ({"min_assembly_coverage": settings.AUTO_MIN_ASSEMBLY_COVERAGE,
                         "unicycler_min_coverage": settings.AUTO_UNICYCLER_MIN_COVERAGE}
@@ -145,9 +158,32 @@ def decision_record(requested: str, choice: Optional[AssemblerChoice] = None, *,
         "threshold_basis": settings.AUTO_THRESHOLD_BASIS if automatic else None,
         "flye_mode": flye_mode,
         "flye_genome_size": flye_genome_size,
+        "flye_read_type": flye_read_type,
+        # None with Flye selected means Flye chose it itself (never below 1000 bp).
+        "flye_min_overlap": flye_min_overlap,
+        "flye_iterations": flye_iterations,
+        "notes": _setting_notes(selected, read_filter, flye_min_overlap, automatic),
         # Filled in after the run: assembly status and contig statistics.
         "outcome": None,
     }
+
+
+def _setting_notes(selected: str, min_read_length: int,
+                   flye_min_overlap: Optional[int], automatic: bool) -> list[str]:
+    """Plain-language cautions about the chosen settings, shown with the decision."""
+    notes = []
+    if selected == "flye":
+        floor = flye_min_overlap or settings.FLYE_MIN_OVERLAP_RANGE[0]
+        if min_read_length < floor:
+            notes.append(
+                f"Reads shorter than {floor:,} bp cannot overlap other reads in Flye, whose "
+                f"minimum overlap is {floor:,} bp (Flye accepts no value below "
+                f"{settings.FLYE_MIN_OVERLAP_RANGE[0]:,}). Keeping them adds little to the assembly.")
+    if selected == "unicycler" and not automatic:
+        notes.append(
+            "Unicycler is designed for a single bacterial isolate and has no setting for "
+            "mixed samples. For a mixture, Flye in metagenome mode is the better choice.")
+    return notes
 
 
 def summarise_decision(decision: Optional[dict]) -> str:
@@ -157,7 +193,16 @@ def summarise_decision(decision: Optional[dict]) -> str:
     selected = decision.get("selected", "none")
     tool = "no assembly" if selected == "none" else selected.capitalize()
     if selected == "flye" and decision.get("flye_mode"):
-        tool += f" ({decision['flye_mode']} mode, --genome-size {decision.get('flye_genome_size')})"
+        details = [f"{decision['flye_mode']} mode"]
+        if decision.get("flye_read_type"):
+            details.append(f"--{decision['flye_read_type']}")
+        details.append(f"--genome-size {decision.get('flye_genome_size')}")
+        if "flye_min_overlap" in decision:
+            overlap = decision.get("flye_min_overlap")
+            details.append(f"--min-overlap {overlap}" if overlap else "minimum overlap chosen by Flye")
+        if decision.get("flye_iterations") is not None:
+            details.append(f"{decision['flye_iterations']} polishing iteration(s)")
+        tool += f" ({', '.join(details)})"
     who = "automatic selection" if decision.get("decided_by") == "automatic" else "user choice"
     text = f"Assembly: {tool}, by {who}. Reason: {decision.get('reason', 'not recorded')}."
     outcome = decision.get("outcome") or {}

@@ -20,7 +20,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from nanopore_pipeline.pipeline.config import PipelineConfig
 from nanopore_pipeline.pipeline.context import PipelineContext
-from nanopore_pipeline.utils.sequence_io import compute_stats
+from config import settings
+from nanopore_pipeline.utils.sequence_io import compute_stats, length_breakdown
 
 router = APIRouter()
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="staged-analysis")
@@ -69,11 +70,41 @@ def _result_name_taken(name: str) -> bool:
         session.close()
 
 
+class FlyeOptions(BaseModel):
+    """Flye settings a user may change for one manual Flye run.
+
+    Every default is the configuration used in the thesis evaluation (config/settings.py),
+    so omitting a field, or the whole object, reproduces that run. The ranges are the
+    ones Flye itself accepts (Flye 2.9.5).
+    """
+    model_config = ConfigDict(extra='forbid')
+    # How error-prone the reads are: nano-raw = pre-Guppy5 (<20 % error), nano-hq =
+    # Guppy5+ SUP or Q20 (<5 %), nano-corr = corrected by another tool (<3 %).
+    read_type: Literal['nano-raw', 'nano-hq', 'nano-corr'] = settings.FLYE_READ_TYPE
+    # metagenome = --meta, for mixed samples and uneven coverage. isolate = one organism.
+    mode: Literal['metagenome', 'isolate'] = 'metagenome' if settings.FLYE_META_MODE else 'isolate'
+    # Expected genome size in bp. None keeps the server default (FLYE_GENOME_SIZE).
+    genome_size_bp: Optional[int] = Field(default=None, ge=settings.AUTO_GENOME_SIZE_MIN_BP,
+                                          le=settings.AUTO_GENOME_SIZE_MAX_BP)
+    # Minimum read overlap in bp. An explicit null lets Flye choose it from the reads
+    # (read N90, never below 1000). Omitting the field keeps the server default.
+    min_overlap: Optional[int] = Field(default=settings.FLYE_MIN_OVERLAP,
+                                       ge=settings.FLYE_MIN_OVERLAP_RANGE[0],
+                                       le=settings.FLYE_MIN_OVERLAP_RANGE[1])
+    iterations: int = Field(default=settings.FLYE_ITERATIONS, ge=settings.FLYE_ITERATIONS_RANGE[0],
+                            le=settings.FLYE_ITERATIONS_RANGE[1])
+
+
 class AssemblyRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     assembler: Literal['none', 'flye', 'unicycler', 'auto'] = 'none'
     sample_composition: Optional[Literal['single_isolate', 'mixed_or_unknown']] = None
     genome_size_bp: Optional[int] = None
+    # Manual Flye or Unicycler only: reads shorter than this are removed before assembly.
+    # None keeps the server default (ASSEMBLY_MIN_READ_LENGTH).
+    min_read_length: Optional[int] = None
+    # Manual Flye only. None keeps every Flye default.
+    flye: Optional[FlyeOptions] = None
 
 
 class AlignmentRequest(BaseModel):
@@ -145,6 +176,8 @@ def _statistics(w: Workflow) -> None:
     w.context.alignment_input = w.source
     result = stats.as_dict()
     result['mean_quality'] = stats.mean_quality
+    result['expected_error_rate'] = stats.expected_error_rate
+    result['length_breakdown'] = length_breakdown(stats.lengths)
     with _lock:
         w.statistics = result
 
@@ -153,14 +186,50 @@ def _validate_assembly(request: AssemblyRequest) -> None:
     # Reuse the same validation as the existing analysis and preview APIs.
     from nanopore_pipeline.api.routes import _check_auto_request
     _check_auto_request(request.assembler, request.sample_composition, request.genome_size_bp)
+    # The automatic rule was calibrated with the default settings, so it takes none of
+    # the manual options; neither does "no assembly".
+    if request.flye is not None and request.assembler != 'flye':
+        raise HTTPException(status_code=422,
+                            detail='Flye settings apply only when Flye is chosen as the assembler.')
+    if request.min_read_length is not None:
+        if request.assembler not in ('flye', 'unicycler'):
+            raise HTTPException(status_code=422,
+                                detail='A minimum read length applies only to a manual Flye or '
+                                       'Unicycler assembly.')
+        if request.min_read_length not in settings.ASSEMBLY_READ_LENGTH_CHOICES:
+            choices = ', '.join(f'{n:,}' for n in settings.ASSEMBLY_READ_LENGTH_CHOICES)
+            raise HTTPException(status_code=422,
+                                detail=f'The minimum read length must be one of {choices} bp.')
+
+
+def _assemblers(request: AssemblyRequest):
+    """Flye and Unicycler wrappers configured as the request asks (defaults otherwise)."""
+    from nanopore_pipeline.assembly.flye_wrapper import FlyeAssembler
+    from nanopore_pipeline.assembly.selector import flye_genome_size_arg
+    from nanopore_pipeline.assembly.unicycler_wrapper import UnicyclerAssembler
+
+    read_filter = request.min_read_length or settings.ASSEMBLY_MIN_READ_LENGTH
+    flye, unicycler = FlyeAssembler(), UnicyclerAssembler()
+    if request.assembler == 'flye':
+        options = request.flye or FlyeOptions()
+        flye = FlyeAssembler(
+            read_type=options.read_type,
+            meta_mode=options.mode == 'metagenome',
+            genome_size=(flye_genome_size_arg(options.genome_size_bp)
+                         if options.genome_size_bp else settings.FLYE_GENOME_SIZE),
+            min_overlap=options.min_overlap,
+            iterations=options.iterations,
+            min_read_length=read_filter,
+        )
+    elif request.assembler == 'unicycler':
+        unicycler = UnicyclerAssembler(min_read_length=read_filter)
+    return flye, unicycler
 
 
 def _assembly(w: Workflow, request: AssemblyRequest) -> None:
     from nanopore_pipeline.api.routes import _assembler_available
     from nanopore_pipeline.assembly.selector import choose_assembler, decision_record
     from nanopore_pipeline.pipeline.steps import AssemblyStep, assembly_outcome
-    from nanopore_pipeline.assembly.flye_wrapper import FlyeAssembler
-    from nanopore_pipeline.assembly.unicycler_wrapper import UnicyclerAssembler
     from nanopore_pipeline.utils.input_kind import classify_input
 
     _source_unchanged(w)
@@ -183,7 +252,7 @@ def _assembly(w: Workflow, request: AssemblyRequest) -> None:
         w.context.assembly_decision = decision_record('none')
         w.context.assembly_decision['outcome'] = assembly_outcome(w.context)
     else:
-        AssemblyStep(FlyeAssembler(), UnicyclerAssembler()).execute(w.context)
+        AssemblyStep(*_assemblers(request)).execute(w.context)
     _source_unchanged(w)
     if w.context.assembly and w.context.assembly.success:
         if not w.context.alignment_input or not w.context.alignment_input.is_file():
@@ -286,6 +355,9 @@ def _create_result_sample(w: Workflow, request: AlignmentRequest, database) -> N
         'selected_assembler': (ctx.assembly_decision or {}).get('selected'),
         'sample_composition': ctx.config.sample_composition,
         'genome_size_bp': ctx.config.genome_size_bp,
+        'assembly_settings': {key: (ctx.assembly_decision or {}).get(key) for key in (
+            'min_read_length', 'flye_mode', 'flye_read_type', 'flye_genome_size',
+            'flye_min_overlap', 'flye_iterations')},
     }}
     session = database.session()
     try:

@@ -304,6 +304,12 @@ export function reportUrl(sampleId: number, format: ReportFormat): string {
   return `${API_BASE}/samples/${String(sampleId)}/report?format=${format}`;
 }
 
+export interface LengthBreakdownRow {
+  readonly min_length: number;
+  readonly reads: number;
+  readonly bases: number;
+}
+
 /** An independent, ordered analysis workflow. State exists until the server restarts. */
 export interface WorkflowState {
   readonly workflow_id: string;
@@ -319,6 +325,13 @@ export interface WorkflowState {
     readonly mean_gc_content: number;
     readonly detected_format: string;
     readonly mean_quality: number | null;
+    readonly median_length?: number;
+    readonly min_length?: number;
+    readonly max_length?: number;
+    /** The basecaller's predicted error rate (fraction) from FASTQ quality scores; `null` for FASTA. */
+    readonly expected_error_rate?: number | null;
+    /** Reads and bases at or above each offered minimum read length. */
+    readonly length_breakdown?: readonly LengthBreakdownRow[];
   } | null;
   readonly assembly: AssemblyDecision | null;
   readonly alignment: {

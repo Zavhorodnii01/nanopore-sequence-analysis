@@ -19,6 +19,9 @@ Read this file top to bottom to follow the flow:
 
 from __future__ import annotations
 
+import hashlib
+import re
+
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,7 +108,7 @@ class AssemblyStep(PipelineStep):
 
     def execute(self, ctx: PipelineContext) -> None:
         cfg = ctx.config
-        out_dir = settings.ASSEMBLIES_DIR / cfg.sample_name
+        out_dir = settings.ASSEMBLIES_DIR / assembly_file_name(cfg.sample_name)
         assembler, flye = cfg.assembler, self.flye
 
         if assembler == "auto":
@@ -138,7 +141,17 @@ class AssemblyStep(PipelineStep):
             flye = FlyeAssembler(threads=self.flye.threads, meta_mode=False,
                                  genome_size=flye_genome_size_arg(cfg.genome_size_bp))
         else:
-            ctx.assembly_decision = decision_record(assembler)
+            # Record the settings of the assembler that will actually run, so a run with
+            # changed options (website, staged workflow) states them in its report.
+            tool = self.flye if assembler == "flye" else self.unicycler
+            read_filter = getattr(tool, "min_read_length", None)
+            ctx.assembly_decision = decision_record(
+                assembler,
+                flye_settings=(self.flye.settings_record()
+                               if assembler == "flye" and isinstance(self.flye, FlyeAssembler)
+                               else None),
+                min_read_length=read_filter if isinstance(read_filter, int) else None,
+            )
 
         if assembler == "unicycler":
             result, status = self._run_unicycler(cfg, out_dir)
@@ -172,7 +185,8 @@ class AssemblyStep(PipelineStep):
     def _run_unicycler(self, cfg, out_dir: Path) -> tuple[AssemblyResult, str]:
         logger.info("  Running Unicycler (mode=%s)", self.unicycler.mode)
         r = self.unicycler.assemble(
-            input_fasta=cfg.fasta_path, output_dir=out_dir, sample_name=cfg.sample_name,
+            input_fasta=cfg.fasta_path, output_dir=out_dir,
+            sample_name=assembly_file_name(cfg.sample_name),
         )
         # Normalise to AssemblyResult so downstream code has one shape.
         result = AssemblyResult(
@@ -191,9 +205,25 @@ class AssemblyStep(PipelineStep):
     def _run_flye(self, cfg, out_dir: Path, assembler: FlyeAssembler, prefix: str) -> tuple[AssemblyResult, str]:
         logger.info("  Running Flye")
         r = assembler.assemble(
-            input_fasta=cfg.fasta_path, output_dir=out_dir, sample_name=cfg.sample_name,
+            input_fasta=cfg.fasta_path, output_dir=out_dir,
+            sample_name=assembly_file_name(cfg.sample_name),
         )
         return r, f"{prefix}_{'success' if r.success else 'failed'}"
+
+
+def assembly_file_name(sample_name: str) -> str:
+    """The sample name made safe for assembler paths: Flye refuses read paths with spaces.
+
+    Letters, digits, '.', '-' and '_' are kept; every other run of characters becomes '_'.
+    Names of the evaluation runs contain only these characters, so their paths are unchanged.
+    A changed name gets a short hash of the original, because two different names can
+    clean to the same text ("T4 — MRSA252", "T4 MRSA252"), and the assembler empties its
+    output folder before it starts, which would delete the other run's contigs.
+    """
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", sample_name).strip("._") or "sample"
+    if safe == sample_name:
+        return safe
+    return f"{safe}_{hashlib.sha256(sample_name.encode('utf-8')).hexdigest()[:8]}"
 
 
 def assembly_outcome(ctx: PipelineContext) -> dict:

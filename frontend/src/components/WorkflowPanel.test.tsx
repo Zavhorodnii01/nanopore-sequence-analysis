@@ -129,3 +129,30 @@ describe('WorkflowPanel', () => {
     expect(screen.queryByRole('link', { name: 'Open report' })).not.toBeInTheDocument();
   });
 });
+
+describe('WorkflowPanel assembly settings', () => {
+  beforeEach(() => { sessionStorage.clear(); vi.clearAllMocks(); api.create.mockResolvedValue(empty); api.get.mockResolvedValue(empty); });
+  it('sends the default Flye settings with a manual Flye run', async () => {
+    const user = userEvent.setup();
+    api.run.mockResolvedValue({ ...empty, status: 'running', stage: 'statistics' });
+    api.get.mockResolvedValue({ ...empty, status: 'running', stage: 'statistics' });
+    render(<WorkflowPanel sampleId={1} onResult={vi.fn()} />);
+    await user.selectOptions(screen.getByLabelText('Assembly method for step 2'), 'flye');
+    await user.selectOptions(screen.getByLabelText('Read type'), 'nano-hq');
+    await user.click(screen.getByRole('button', { name: 'Run all three steps' }));
+    await waitFor(() => expect(api.run).toHaveBeenCalledWith('wf1', expect.objectContaining({
+      assembler: 'flye', min_read_length: 1000,
+      flye: { read_type: 'nano-hq', mode: 'metagenome', min_overlap: 1000, iterations: 1 },
+    })));
+  });
+  it('shows the extra read statistics', async () => {
+    const stats = { ...withStats.statistics, median_length: 1500, min_length: 300, max_length: 9000,
+      expected_error_rate: null, length_breakdown: [{ min_length: 1000, reads: 3, bases: 7000 }] };
+    api.get.mockResolvedValue({ ...withStats, statistics: stats });
+    sessionStorage.setItem('nanopore-workflow-1', 'wf1');
+    render(<WorkflowPanel sampleId={1} onResult={vi.fn()} />);
+    expect(await screen.findByText(/Median length 1,500 bp/)).toBeInTheDocument();
+    expect(screen.getByText(/FASTA input carries no quality scores/)).toBeInTheDocument();
+    expect(screen.getByText('3 (75.0%)')).toBeInTheDocument();
+  });
+});

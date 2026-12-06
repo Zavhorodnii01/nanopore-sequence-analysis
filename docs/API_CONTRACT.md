@@ -324,6 +324,16 @@ Returns the snapshot. `404` for an unknown workflow.
 Starts the statistics step. `202` with the snapshot. `409` if the workflow is
 running or failed, or the statistics were already calculated.
 
+Besides counts, lengths (mean, median, shortest, longest), N50 and GC content, the
+statistics hold:
+* `mean_quality`: the arithmetic mean Phred score (FASTQ only). It overstates the
+  accuracy, because Phred scores are logarithmic, and is shown for description only.
+* `expected_error_rate`: the basecaller's predicted error rate, the mean of
+  10^(-Q/10) over all bases (FASTQ only, otherwise `null`). It is a prediction from
+  the quality scores, not a measurement against a reference genome.
+* `length_breakdown`: `[{"min_length", "reads", "bases"}]` for 500, 1,000, 2,000 and
+  5,000 bp, i.e. what each assembly read filter would keep.
+
 ### `GET /api/workflows/{workflow_id}/assembly-decision?sample_composition=&genome_size_bp=`
 What `assembler: "auto"` would choose, using the statistics of this workflow.
 Same parameters and `422` rules as the sample-level route. Returns the decision
@@ -338,6 +348,27 @@ with `assembler` one of `none|flye|unicycler|auto` and the same validation as
 records the decision). The step requires success: an unavailable or failed
 assembler fails the workflow. `202` with the snapshot. `409` unless the
 statistics are done and no assembly was chosen yet.
+
+Optional settings of a manual assembly. Every default is the configuration used
+in the thesis evaluation, so a body without them reproduces that run:
+* `min_read_length` (Flye or Unicycler): one of 500, 1000, 2000, 5000; default 1000.
+  Shorter reads are left out of the assembly only.
+* `flye` (Flye only): `{"read_type": "nano-raw|nano-hq|nano-corr", "mode":
+  "metagenome|isolate", "genome_size_bp": 100000-20000000 or omitted (5 Mb),
+  "min_overlap": 1000-10000 or null, "iterations": 0-10}`. Defaults: `nano-raw`,
+  `metagenome` (`--meta`), 5 Mb, 1000, 1. An explicit `"min_overlap": null` lets
+  Flye choose the overlap from the reads (never below 1,000 bp). The ranges are the
+  ones Flye 2.9.5 accepts.
+
+Unicycler's `--mode` is not offered: it changes only hybrid assembly with short
+reads and has no effect on long-read-only input. The automatic rule (`auto`)
+takes none of these settings, because its thresholds were set with the defaults.
+`422` for settings that do not apply to the chosen assembler or are out of range.
+The decision record then also holds `flye_read_type`, `flye_min_overlap`,
+`flye_iterations`, the `min_read_length` actually used and `notes`, plain-language
+cautions about the settings (for example a read filter below Flye's minimum
+overlap, or Unicycler chosen, which has no mode for mixed samples). The same
+settings are stored in the result sample's `provenance.staged_workflow.assembly_settings`.
 
 ### `POST /api/workflows/{workflow_id}/alignment`
 Body: `{"run_virulence": true, "run_amr": true, "min_identity": null,
@@ -358,7 +389,7 @@ A result sample is created when the alignment step starts, with
 `provenance.staged_workflow` (`workflow_id`, `source_sample_id`, `status`,
 `run_virulence`, `run_amr`, `searched`, requested and effective identity and
 coverage cut-offs, `assembler`, `selected_assembler`, `sample_composition`,
-`genome_size_bp`). Its `status` is `running` until the step finishes and then
+`genome_size_bp`, `assembly_settings`). Its `status` is `running` until the step finishes and then
 `complete`. Consequences for the routes above:
 
 * `GET /api/samples` lists a staged result sample only once it is `complete`.

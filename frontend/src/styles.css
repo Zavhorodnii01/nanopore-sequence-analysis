@@ -1320,3 +1320,13 @@ table.data td.id {
 .workflow__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 @media (max-width: 760px) { .sidebar-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1000px) { #samples-sidebar { max-height: 40vh; overflow-y: auto; } }
+
+/* Assembly settings (step 2) and the read-length table (step 1). */
+.assembly-settings { padding: 10px 12px; border: 1px dashed var(--rule); border-radius: var(--radius-sm); background: white; }
+.assembly-settings > summary { cursor: pointer; }
+.assembly-settings .stack { margin-top: 10px; }
+.length-table { margin-top: 8px; border-collapse: collapse; }
+.length-table caption { text-align: left; padding-bottom: 4px; }
+.length-table th, .length-table td { padding: 2px 12px 2px 0; text-align: left; }
+.assembly-settings input[type='number'] { width: 12em; }
+.assembly-settings .stack > .btn { justify-self: start; }

@@ -5,8 +5,11 @@ import type { WorkflowState } from '../api/client';
 import { describeError } from '../api/errors';
 import type { Assembler, SampleComposition } from '../types/api';
 import { AssemblyDecisionView } from './AssemblyDecisionView';
+import { AssemblySettings } from './AssemblySettings';
+import { DEFAULT_ASSEMBLY_SETTINGS, assemblySettingsBody, genomeSizeError } from '../utils/assemblySettings';
 import { ErrorNotice } from './ErrorNotice';
 import { formatBases, formatInteger, formatNumber } from '../utils/format';
+import type { LengthBreakdownRow } from '../api/client';
 import { useAsyncResource } from '../hooks/useAsyncResource';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
@@ -33,6 +36,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
   const [assembler, setAssembler] = useState<Assembler>('none');
   const [composition, setComposition] = useState<SampleComposition | ''>('');
   const [genomeMb, setGenomeMb] = useState('');
+  const [asmSettings, setAsmSettings] = useState(DEFAULT_ASSEMBLY_SETTINGS);
   const [virulence, setVirulence] = useState(true);
   const [amr, setAmr] = useState(true);
   const [aligner, setAligner] = useState<'auto' | 'blastn'>('auto');
@@ -95,11 +99,13 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
     (composition === 'mixed_or_unknown' || Number(previewSize) === Math.round(size * 1_000_000));
   const previewBlocked = assembler === 'auto' && previewEligible &&
     (!previewCurrent || preview.error !== null || preview.data?.decision.selected_tool_available === false);
+  const settingsError = assembler === 'flye' ? genomeSizeError(asmSettings.genomeMb) : null;
   const assemblyBody = {
     assembler,
     ...(assembler === 'auto' && composition !== '' ? { sample_composition: composition } : {}),
     ...(assembler === 'auto' && composition === 'single_isolate' && autoError === null
       ? { genome_size_bp: Math.round(size * 1_000_000) } : {}),
+    ...assemblySettingsBody(assembler, asmSettings),
   };
   const alignmentBody = { run_virulence: virulence, run_amr: amr, min_identity: identity, min_coverage: coverage };
   const alignmentError = !virulence && !amr ? 'Select at least one reference database.' :
@@ -145,6 +151,9 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
       {workflow?.statistics ? <div className="workflow__result" role="status">
         <strong>Statistics for this workflow</strong><br />
         {formatInteger(workflow.statistics.total_records)} sequences · {formatBases(workflow.statistics.total_bases)} · mean length {formatNumber(workflow.statistics.mean_length, 0)} bp · N50 {formatInteger(workflow.statistics.n50)} bp · GC {formatNumber(workflow.statistics.mean_gc_content, 1)}%
+        {workflow.statistics.median_length !== undefined ? <><br />Median length {formatInteger(workflow.statistics.median_length)} bp · shortest {formatInteger(workflow.statistics.min_length)} bp · longest {formatInteger(workflow.statistics.max_length)} bp</> : null}
+        {workflow.statistics.expected_error_rate !== undefined ? <ReadAccuracy errorRate={workflow.statistics.expected_error_rate} format={workflow.statistics.detected_format} /> : null}
+        {workflow.statistics.length_breakdown ? <LengthTable rows={workflow.statistics.length_breakdown} totalReads={workflow.statistics.total_records} totalBases={workflow.statistics.total_bases} /> : null}
       </div> : <p className="muted small">Not yet calculated in this workflow.</p>}
     </div>
     <div className="workflow__step">
@@ -153,14 +162,19 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
       <label className="field"><span>Assembly method for step 2</span>
         <select value={assembler} onChange={(event) => setAssembler(event.target.value as Assembler)} disabled={running}>
           <option value="none">No assembly — search input sequences</option>
-          <option value="flye">Flye — assemble long reads</option>
-          <option value="unicycler">Unicycler — assemble long reads</option>
+          <option value="flye">Flye — assemble long reads (adjustable settings)</option>
+          <option value="unicycler">Unicycler — assemble long reads (adjustable read filter)</option>
           <option value="auto">Automatic recommendation — provisional</option>
         </select>
       </label>
-      {assembler === 'none' ? <p className="muted small">Search the uploaded sequences directly, without building contigs.</p> : null}
-      {assembler === 'flye' ? <p className="muted small">Flye builds contigs from overlapping long reads. The server's Flye settings apply.</p> : null}
+      {assembler === 'none' ? <p className="muted small">Search the uploaded sequences directly, without building contigs. Choose Flye or Unicycler to see the assembly settings (read filter, read type, sample type, overlap, polishing).</p> : null}
+      {assembler === 'flye' ? <p className="muted small">Flye builds contigs from overlapping long reads. It handles single isolates and mixed samples.</p> : null}
       {assembler === 'unicycler' ? <p className="muted small">Unicycler builds contigs from the supplied long reads. Assembly can lose genes when coverage is low.</p> : null}
+      {assembler === 'flye' || assembler === 'unicycler' ? <AssemblySettings assembler={assembler} value={asmSettings}
+        onChange={setAsmSettings} disabled={running} breakdown={workflow?.statistics?.length_breakdown}
+        totalReads={workflow?.statistics?.total_records} totalBases={workflow?.statistics?.total_bases}
+        expectedErrorRate={workflow?.statistics?.expected_error_rate} /> : null}
+      {settingsError ? <p role="status" className="small">{settingsError}</p> : null}
       {assembler === 'auto' ? <div className="stack">
         <p className="muted small">The rule uses filtered read bases and your expected genome size. Below 10× it searches reads; 10–25× selects Flye; 25× or more selects Unicycler. These provisional cutoffs come from limited evidence and are not clinical validation.</p>
         <label className="field"><span>Sample type for automatic selection</span>
@@ -177,7 +191,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
         {previewEligible && previewCurrent && preview.data ? <AssemblyDecisionView decision={preview.data.decision} title="Automatic recommendation for this workflow" /> : null}
         {previewEligible && previewCurrent && preview.data?.decision.selected_tool_available === false ? <p role="alert">The recommended assembler is not available. Choose an installed method or no assembly.</p> : null}
       </div> : null}
-      <button type="button" className="btn" disabled={running || !workflow?.statistics || !!workflow.assembly || !!autoError || previewBlocked || workflow.status === 'failed'} onClick={() => { void launch('assembly'); }}>Run assembly step</button>
+      <button type="button" className="btn" disabled={running || !workflow?.statistics || !!workflow.assembly || !!autoError || !!settingsError || previewBlocked || workflow.status === 'failed'} onClick={() => { void launch('assembly'); }}>Run assembly step</button>
       {!workflow?.statistics ? <p className="muted small">Run statistics first.</p> : null}
       {workflow?.assembly ? <AssemblyDecisionView decision={workflow.assembly} title="Assembly decision and outcome" outcomeLabel="Alignment input" /> : null}
     </div>
@@ -206,7 +220,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
     <div className="workflow__actions">
       <label className="field"><span>Name of the result sample (optional)</span>
         <input type="text" maxLength={100} placeholder="e.g. T4 — MRSA252" value={resultName} disabled={running} onChange={(event) => setResultName(event.target.value)} /></label>
-      <button type="button" className="btn btn--primary" disabled={running || !!autoError || !!alignmentError} onClick={() => { void launch('all'); }}>Run all three steps</button>
+      <button type="button" className="btn btn--primary" disabled={running || !!autoError || !!settingsError || !!alignmentError} onClick={() => { void launch('all'); }}>Run all three steps</button>
       <span className="muted small">Starts a new workflow: statistics → assembly choice → BLASTN and report.</span></div>
     {workflow?.status === 'running' || busy ? <p role="status">Running {workflow?.stage ?? 'workflow'}… The next step waits for this one to finish.</p> : null}
     {workflow?.status === 'failed' ? <ErrorNotice title="Workflow stopped" message={workflow.error ?? 'The step failed.'} /> : null}
@@ -214,4 +228,26 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
     </div>
     </details>
   </section>;
+}
+
+/** The basecaller's own accuracy estimate, available only for FASTQ input. */
+function ReadAccuracy({ errorRate, format }: { readonly errorRate: number | null; readonly format: string }): ReactElement {
+  if (errorRate === null) {
+    return <><br /><span className="muted">{`Read accuracy: not available. ${format.toUpperCase()} input carries no quality scores, so only a comparison with a reference genome could measure it.`}</span></>;
+  }
+  return <><br />{`Predicted read accuracy ${formatNumber(100 * (1 - errorRate), 1)}% (about ${formatNumber(100 * errorRate, 1)} errors per 100 bases), the basecaller's own estimate from the quality scores, not a measurement against a reference.`}</>;
+}
+
+/** How many reads and bases each offered minimum read length would keep for assembly. */
+function LengthTable({ rows, totalReads, totalBases }: { readonly rows: readonly LengthBreakdownRow[];
+  readonly totalReads: number; readonly totalBases: number }): ReactElement {
+  return <table className="length-table small">
+    <caption className="muted">Reads that each assembly read filter would keep</caption>
+    <thead><tr><th scope="col">Reads at least</th><th scope="col">Reads kept</th><th scope="col">Bases kept</th></tr></thead>
+    <tbody>{rows.map((row) => <tr key={row.min_length}>
+      <td>{`${formatInteger(row.min_length)} bp`}</td>
+      <td>{`${formatInteger(row.reads)} (${formatNumber(totalReads ? 100 * row.reads / totalReads : 0, 1)}%)`}</td>
+      <td>{`${formatBases(row.bases)} (${formatNumber(totalBases ? 100 * row.bases / totalBases : 0, 1)}%)`}</td>
+    </tr>)}</tbody>
+  </table>;
 }

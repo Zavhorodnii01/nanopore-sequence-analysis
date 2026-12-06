@@ -26,11 +26,18 @@ function assemblerLabel(decision: AssemblyDecision): string {
     return 'No assembly (input searched directly)';
   }
   if (decision.selected === 'flye') {
-    const mode =
-      decision.flye_mode !== null
-        ? ` (${decision.flye_mode} mode, --genome-size ${decision.flye_genome_size ?? '?'})`
-        : '';
-    return `Flye${mode}`;
+    if (decision.flye_mode === null) return 'Flye';
+    const details = [`${decision.flye_mode} mode`];
+    if (decision.flye_read_type) details.push(`--${decision.flye_read_type}`);
+    details.push(`--genome-size ${decision.flye_genome_size ?? '?'}`);
+    if (decision.flye_min_overlap !== undefined) {
+      details.push(decision.flye_min_overlap === null ? 'minimum overlap chosen by Flye'
+        : `--min-overlap ${String(decision.flye_min_overlap)}`);
+    }
+    if (decision.flye_iterations !== undefined && decision.flye_iterations !== null) {
+      details.push(`${String(decision.flye_iterations)} polishing round${decision.flye_iterations === 1 ? '' : 's'}`);
+    }
+    return `Flye (${details.join(', ')})`;
   }
   return 'Unicycler';
 }
@@ -103,6 +110,12 @@ export function AssemblyDecisionView({ decision, title, outcomeLabel = 'Searched
             ) : null}
           </>
         ) : null}
+        {!automatic && decision.selected !== 'none' ? (
+          <>
+            <dt>Read filter</dt>
+            <dd>{`reads of at least ${formatInteger(decision.min_read_length)} bp were assembled`}</dd>
+          </>
+        ) : null}
         <dt>Reason</dt>
         <dd>{decision.reason}</dd>
         {outcome !== null ? (
@@ -134,6 +147,12 @@ export function AssemblyDecisionView({ decision, title, outcomeLabel = 'Searched
       ) : null}
 
       {automatic && mixed ? <p className="small">{MIXED_OR_UNKNOWN_EXPLANATION}</p> : null}
+
+      {decision.notes && decision.notes.length > 0 ? (
+        <div className="notice notice--warning">
+          {decision.notes.map((note) => <p key={note} className="notice__body">{note}</p>)}
+        </div>
+      ) : null}
 
       {decision.provisional ? (
         <div className="notice notice--warning">

@@ -120,6 +120,16 @@ FLYE_THREADS = os.cpu_count() or 4
 FLYE_META_MODE = True                  # Critical for metagenomics (multiple strains)
 ASSEMBLY_MIN_READ_LENGTH = 1000        # Shared by every assembler so they see identical reads
 FLYE_MIN_READ_LENGTH = ASSEMBLY_MIN_READ_LENGTH  # Filter short reads before assembly
+# Options a website user may change for one manual assembly (staged workflow only).
+# The defaults above are the configuration used in the thesis evaluation; every option
+# below defaults to it, so a run that changes nothing reproduces that configuration.
+FLYE_READ_TYPE = "nano-raw"            # ONT reads, pre-Guppy5 basecalling (<20 % error)
+FLYE_READ_TYPES = ("nano-raw", "nano-hq", "nano-corr")
+# Flye itself accepts --min-overlap only from 1000 to 10000 bp, and its automatic choice
+# (read N90 rounded to 1000) is clamped to the same range (Flye 2.9.5 configurator.py).
+FLYE_MIN_OVERLAP_RANGE = (1000, 10000)
+FLYE_ITERATIONS_RANGE = (0, 10)        # Flye's own accepted range for --iterations
+ASSEMBLY_READ_LENGTH_CHOICES = (500, 1000, 2000, 5000)
 # Automatic assembler selection (assembler="auto", see assembly/selector.py).
 # Set from the real-read titration (run_titration.py, Sakai DRR198813, one strain, one run per
 # cell; gene recall vs VFDB/CARD truth): raw reads are best up to ~5x (94% vs Flye 83%), Flye is

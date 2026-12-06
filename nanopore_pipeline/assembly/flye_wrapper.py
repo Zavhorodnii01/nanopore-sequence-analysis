@@ -53,13 +53,20 @@ class FlyeAssembler:
     def __init__(
         self,
         genome_size: str = settings.FLYE_GENOME_SIZE,
-        min_overlap: int = settings.FLYE_MIN_OVERLAP,
+        min_overlap: Optional[int] = settings.FLYE_MIN_OVERLAP,
         iterations: int = settings.FLYE_ITERATIONS,
         threads: int = settings.FLYE_THREADS,
         meta_mode: bool = settings.FLYE_META_MODE,
         min_read_length: int = settings.FLYE_MIN_READ_LENGTH,
         timeout: int = settings.FLYE_TIMEOUT,
+        read_type: str = settings.FLYE_READ_TYPE,
     ):
+        # min_overlap None lets Flye choose it (read N90, never below 1000 bp). The
+        # ranges Flye accepts are checked where users set them (the website request);
+        # Flye itself rejects anything outside them.
+        if read_type not in settings.FLYE_READ_TYPES:
+            raise ValueError(f"read_type must be one of {settings.FLYE_READ_TYPES}, got {read_type!r}")
+        self.read_type = read_type
         self.genome_size = genome_size
         self.min_overlap = min_overlap
         self.iterations = iterations
@@ -68,10 +75,41 @@ class FlyeAssembler:
         self.min_read_length = min_read_length
         self.timeout = timeout
         logger.info(
-            "FlyeAssembler initialized: genome_size=%s, min_overlap=%d, "
-            "iterations=%d, threads=%d, meta=%s",
-            genome_size, min_overlap, iterations, threads, meta_mode,
+            "FlyeAssembler initialized: read_type=%s, genome_size=%s, min_overlap=%s, "
+            "iterations=%d, threads=%d, meta=%s, min_read_length=%d",
+            read_type, genome_size, "auto" if min_overlap is None else min_overlap,
+            iterations, threads, meta_mode, min_read_length,
         )
+
+    def settings_record(self) -> dict:
+        """The settings that shape the assembly, for the decision record and report."""
+        return {
+            "read_type": self.read_type,
+            "mode": "metagenome" if self.meta_mode else "isolate",
+            "genome_size": self.genome_size,
+            "min_overlap": self.min_overlap,   # None = chosen by Flye
+            "iterations": self.iterations,
+            "min_read_length": self.min_read_length,
+        }
+
+    def command(self, reads: Path, output_dir: Path) -> list[str]:
+        """The Flye command line for the filtered reads, as an argument list."""
+        cmd = [
+            self._flye_binary(),
+            f"--{self.read_type}", str(reads),
+            "--out-dir", str(output_dir),
+        ]
+        if self.genome_size:
+            cmd += ["--genome-size", self.genome_size]
+        if self.min_overlap is not None:
+            cmd += ["--min-overlap", str(self.min_overlap)]
+        cmd += [
+            "--iterations", str(self.iterations),
+            "--threads", str(self.threads),
+        ]
+        if self.meta_mode:
+            cmd.append("--meta")
+        return cmd
 
     _FLYE_PATHS = [
         "/opt/homebrew/Caskroom/miniconda/base/envs/bioinfo/bin/flye",
@@ -161,19 +199,7 @@ class FlyeAssembler:
             logger.error(error_msg)
             return AssemblyResult(success=False, error_message=error_msg)
 
-        # Build Flye command
-        cmd = [
-            self._flye_binary(),
-            "--nano-raw", str(filtered_fasta),
-            "--out-dir", str(output_dir),
-            "--genome-size", self.genome_size,
-            "--min-overlap", str(self.min_overlap),
-            "--iterations", str(self.iterations),
-            "--threads", str(self.threads),
-        ]
-
-        if self.meta_mode:
-            cmd.append("--meta")
+        cmd = self.command(filtered_fasta, output_dir)
 
         logger.info("Running Flye assembly for sample '%s'", sample_name)
         logger.info("Command: %s", " ".join(cmd))

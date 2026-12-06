@@ -27,6 +27,7 @@ Nucleic Acids Research 38(6):1767-1771.
 from __future__ import annotations
 
 import gzip
+from collections import Counter
 import logging
 import random
 from dataclasses import dataclass, field
@@ -125,6 +126,12 @@ class SequenceStats:
     # quality (they are log-scaled), so this is descriptive only and is never used to
     # filter reads or hits.
     mean_quality: float | None = None
+    # The basecaller's own predicted error rate: the mean over all bases of
+    # 10^(-Q/10), the error probability each Phred score stands for. Unlike the
+    # arithmetic mean Phred above, this is the correct average. It is still a
+    # prediction by the basecaller, not a measurement against a reference genome.
+    # None for FASTA input. Descriptive only, never used to filter.
+    expected_error_rate: float | None = None
     lengths: list[int] = field(default_factory=list, repr=False)
 
     # Retained for backwards compatibility with the original FastaStats API.
@@ -367,6 +374,7 @@ def compute_stats(path: Path | str, validate: bool = True) -> SequenceStats:
     at = 0
     qual_sum = 0.0
     qual_bases = 0
+    qual_counts: Counter[str] = Counter()
     for record in parse_sequences(path, fmt=detected, validate=validate):
         seq = record.sequence.upper()
         lengths.append(len(seq))
@@ -376,6 +384,7 @@ def compute_stats(path: Path | str, validate: bool = True) -> SequenceStats:
         if record.quality:
             qual_sum += sum(ord(c) - 33 for c in record.quality)
             qual_bases += len(record.quality)
+            qual_counts.update(record.quality)
 
     if not lengths:
         raise SequenceFormatError(f"{path.name}: no sequence records found.")
@@ -399,8 +408,24 @@ def compute_stats(path: Path | str, validate: bool = True) -> SequenceStats:
         detected_format=detected,
         # Base-weighted, so long reads are not under-counted relative to short ones.
         mean_quality=(qual_sum / qual_bases) if qual_bases else None,
+        expected_error_rate=(
+            sum(n * 10 ** (-(ord(c) - 33) / 10) for c, n in qual_counts.items()) / qual_bases
+            if qual_bases else None),
         lengths=lengths,
     )
+
+
+# Read-length cut-offs shown on the website, so a user can see how many reads and
+# bases a minimum-read-length filter keeps before choosing it. The assembly filter
+# offers the same values (ASSEMBLY_READ_LENGTH_CHOICES in config/settings.py).
+LENGTH_CUTOFFS = (500, 1000, 2000, 5000)
+
+
+def length_breakdown(lengths: Sequence[int], cutoffs: Sequence[int] = LENGTH_CUTOFFS) -> list[dict]:
+    """Reads and bases at or above each cut-off: ``[{"min_length", "reads", "bases"}]``."""
+    return [{"min_length": cut,
+             "reads": sum(1 for n in lengths if n >= cut),
+             "bases": sum(n for n in lengths if n >= cut)} for cut in cutoffs]
 
 
 def write_fasta(records: Iterator[SequenceRecord] | list[SequenceRecord],

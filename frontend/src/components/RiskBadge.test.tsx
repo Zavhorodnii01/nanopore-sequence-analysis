@@ -49,17 +49,19 @@ describe('RiskBadge', () => {
   });
 
   it('shows the risk score and announces it accessibly', () => {
-    render(<RiskBadge level="Critical" score={87.25} />);
+    render(<RiskBadge level="Critical" score={85} />);
     const badge = screen.getByTestId('risk-badge');
-    expect(badge).toHaveTextContent('87.3');
-    expect(badge).toHaveAttribute('aria-label', 'Composite score critical, 87.3 of 100');
+    expect(badge).toHaveTextContent('85');
+    expect(badge).toHaveAttribute('aria-label', 'Composite score critical, 85 of 100');
   });
 
-  it('writes a capped score compactly in the list badge', () => {
-    render(<RiskBadge level="Critical" score={100} saturated size="sm" />);
-    expect(screen.getByTestId('risk-badge')).toHaveTextContent('Score: critical100, capped');
-    expect(formatScore(100, true, 'md')).toBe('100 / 100, capped');
-    expect(formatScore(62.5, false, 'md')).toBe('62.5');
+  it('writes the score as a whole number and a value of 100 as a plain value', () => {
+    render(<RiskBadge level="Critical" score={100} size="sm" />);
+    expect(screen.getByTestId('risk-badge')).toHaveTextContent('Score: critical100');
+    expect(screen.getByTestId('risk-badge').textContent).not.toMatch(/capped|lower bound/i);
+    expect(formatScore(100)).toBe('100');
+    expect(formatScore(37)).toBe('37');
+    expect(formatScore(37.5)).toBe('37.5');
   });
 
   it('omits the score when it is null', () => {
@@ -67,33 +69,12 @@ describe('RiskBadge', () => {
     expect(screen.getByTestId('risk-badge')).toHaveAttribute('aria-label', 'Composite score low');
   });
 
-  it('marks a saturated score as a lower bound rather than a measurement', () => {
-    render(<RiskBadge level="Critical" score={100} saturated size="md" />);
+  it('does not mark a score of 100 as capped, because the scale has no cap', () => {
+    render(<RiskBadge level="Critical" score={100} size="md" />);
     const badge = screen.getByTestId('risk-badge');
-    // The numeral alone would read as "this sample scored 100"; the sum was cut off at 100.
     expect(badge).toHaveTextContent('Composite score: critical');
-    expect(badge).toHaveTextContent('100 / 100, capped');
-    expect(badge.textContent).not.toContain('\u2265');
-    expect(badge.querySelector('.risk-badge__score')).toHaveAttribute('data-saturated', 'true');
-  });
-
-  it('tells a screen-reader user that a saturated score cannot be ranked', () => {
-    render(<RiskBadge level="Critical" score={100} saturated />);
-    const label = screen.getByTestId('risk-badge').getAttribute('aria-label') ?? '';
-    expect(label).toContain('capped');
-    expect(label).toContain('cannot be ranked');
-  });
-
-  it('does not add the saturation marker to an unsaturated score', () => {
-    render(<RiskBadge level="High" score={62.5} saturated={false} />);
-    const badge = screen.getByTestId('risk-badge');
-    expect(badge).toHaveTextContent('62.5');
-    expect(badge.textContent).not.toContain('\u2265');
-    expect(badge.querySelector('.risk-badge__score')).toHaveAttribute('data-saturated', 'false');
-  });
-
-  it('ignores the saturation flag when there is no score to qualify', () => {
-    render(<RiskBadge level="Low" score={null} saturated />);
-    expect(screen.getByTestId('risk-badge')).toHaveAttribute('aria-label', 'Composite score low');
+    expect(badge).toHaveTextContent('100');
+    expect(badge.getAttribute('aria-label')).toBe('Composite score critical, 100 of 100');
+    expect(badge.textContent).not.toMatch(/capped|lower bound|\u2265/i);
   });
 });

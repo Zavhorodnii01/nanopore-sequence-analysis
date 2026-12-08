@@ -39,29 +39,41 @@ branch. Both the inputs and the key space had to change together.
 Design of the replacement
 -------------------------
 Scoring is additive over independent lines of evidence, with each contribution
-traceable to a stated rationale, and is expressed on a 0-100 scale:
+traceable to a stated rationale. The weights are chosen so that the largest sum any
+sample can reach is exactly 100, so the score needs no cap and every point of the
+scale is attainable:
 
 ============================================  ======  ===================================
 Evidence                                      Points  Rationale
 ============================================  ======  ===================================
-Exotoxin genes detected                        25     Direct host-damaging effectors;
+Exotoxin genes detected                        15     Direct host-damaging effectors;
                                                       the most immediate virulence class.
-Effector delivery system (T3SS/T4SS/T6SS)      20     Required to deliver effectors into
+Effector delivery system (T3SS/T4SS/T6SS)      12     Required to deliver effectors into
                                                       host cells; potentiates other VFs.
-Invasion genes detected                        15     Intracellular lifestyle, systemic
+Invasion genes detected                         9     Intracellular lifestyle, systemic
                                                       spread.
-Adherence genes detected                       10     Colonisation is necessary but not
+Adherence genes detected                        6     Colonisation is necessary but not
                                                       sufficient for disease.
-Immune modulation / Stress survival            10     Persistence and immune evasion.
-Any other virulence category detected           5     Contributory.
+Immune modulation / Stress survival             6     Persistence and immune evasion.
+Any other virulence category detected           3     Contributory (eight categories).
 --------------------------------------------  ------  -----------------------------------
-AMR: >=1 drug class                            10     Treatment options reduced.
-AMR: >=3 distinct drug classes                +10     Multidrug-resistant pattern.
-AMR: carbapenem or glycopeptide resistance    +15     Last-line agents compromised;
+AMR: >=1 drug class                             6     Treatment options reduced.
+AMR: >=3 distinct drug classes                 +6     Multidrug-resistant pattern.
+AMR: carbapenem or glycopeptide resistance    +10     Last-line agents compromised;
                                                       WHO priority-pathogen criterion.
 ============================================  ======  ===================================
 
-Bands: ``Critical`` >= 70, ``High`` >= 50, ``Medium`` >= 25, ``Low`` < 25.
+The virulence categories sum to 78 (15 + 12 + 9 + 3 x 6 + 8 x 3) and the resistance
+terms to 22 (6 + 6 + 10), so the maximum attainable score is 100.
+
+Bands: ``Critical`` >= 42, ``High`` >= 30, ``Medium`` >= 15, ``Low`` < 15.
+
+These weights and bands are the earlier additive rule (maximum attainable sum 165,
+capped at 100, bands 70 / 50 / 25) re-expressed on a 100-point scale. Over all 1,440
+combinations of detected virulence categories and resistance terms, every one lands
+in the same band under both rules (``tests/test_classifier.py::
+TestHundredPointScaleEquivalence``). Because the earlier cap is gone, two samples
+that both used to read 100 are now distinguishable.
 
 The weights encode the ordering of published virulence-mechanism severity — toxin
 > delivery system > invasion > adherence — and the WHO priority-pathogen emphasis
@@ -88,21 +100,37 @@ logger = logging.getLogger(__name__)
 
 # ── Virulence category weights, keyed by VFDB's own category labels ──────────
 VIRULENCE_WEIGHTS: dict[str, int] = {
-    "Exotoxin": 25,
-    "Effector delivery system": 20,
-    "Invasion": 15,
-    "Adherence": 10,
-    "Immune modulation": 10,
-    "Stress survival": 10,
-    "Exoenzyme": 5,
-    "Motility": 5,
-    "Biofilm": 5,
-    "Nutritional/Metabolic factor": 5,
-    "Antimicrobial activity/Competitive advantage": 5,
-    "Regulation": 5,
-    "Post-translational modification": 5,
-    "Others": 5,
+    "Exotoxin": 15,
+    "Effector delivery system": 12,
+    "Invasion": 9,
+    "Adherence": 6,
+    "Immune modulation": 6,
+    "Stress survival": 6,
+    "Exoenzyme": 3,
+    "Motility": 3,
+    "Biofilm": 3,
+    "Nutritional/Metabolic factor": 3,
+    "Antimicrobial activity/Competitive advantage": 3,
+    "Regulation": 3,
+    "Post-translational modification": 3,
+    "Others": 3,
 }
+
+# Sort weight for a category that is not listed above (should not occur with VFDB
+# labels). Such a label is credited as "Others" in assess_risk.
+DEFAULT_VIRULENCE_WEIGHT = VIRULENCE_WEIGHTS["Others"]
+
+# Resistance terms. Together with the virulence weights they sum to exactly 100.
+AMR_ANY_CLASS_POINTS = 6
+AMR_MULTIDRUG_POINTS = 6
+AMR_LAST_LINE_POINTS = 10
+
+# Highest attainable score: all 14 virulence categories (78) plus all three
+# resistance terms (22).
+MAX_SCORE = sum(VIRULENCE_WEIGHTS.values()) + (
+    AMR_ANY_CLASS_POINTS + AMR_MULTIDRUG_POINTS + AMR_LAST_LINE_POINTS
+)
+assert MAX_SCORE == 100
 
 # Drug classes whose loss represents a last-line therapeutic failure.
 # Matched case-insensitively as substrings of ARO drug-class labels.
@@ -111,9 +139,9 @@ LAST_LINE_DRUG_CLASSES: tuple[str, ...] = (
 )
 
 RISK_BANDS: tuple[tuple[int, str], ...] = (
-    (70, "Critical"),
-    (50, "High"),
-    (25, "Medium"),
+    (42, "Critical"),
+    (30, "High"),
+    (15, "Medium"),
     (0, "Low"),
 )
 
@@ -129,13 +157,6 @@ class RiskAssessment:
 
     risk_score: float
     risk_level: str
-    # The additive score BEFORE the 0-100 clamp. The scale's maximum attainable
-    # sum is 165 (130 virulence + 35 AMR), so any sample detecting the
-    # high-weight categories saturates at 100 and becomes indistinguishable from
-    # every other saturated sample. Retaining the unclamped value makes that
-    # ceiling auditable instead of silent, and is what a reader needs in order to
-    # know that two "Critical / 100" samples were not scored equally (F34).
-    raw_score: float = 0.0
     rationale: list[str] = field(default_factory=list)
     virulence_categories: dict[str, int] = field(default_factory=dict)
     drug_classes: dict[str, int] = field(default_factory=dict)
@@ -145,8 +166,6 @@ class RiskAssessment:
     def as_dict(self) -> dict:
         return {
             "risk_score": round(self.risk_score, 1),
-            "risk_score_unclamped": round(self.raw_score, 1),
-            "risk_score_saturated": self.raw_score > 100.0,
             "risk_level": self.risk_level,
             "risk_rationale": self.rationale,
             "virulence_categories": self.virulence_categories,
@@ -157,7 +176,7 @@ class RiskAssessment:
 
 
 def band_for_score(score: float) -> str:
-    """Map a 0-100 score onto its named band."""
+    """Map a 0-100 score onto its named band (Critical >= 42, High >= 30, Medium >= 15)."""
     for threshold, label in RISK_BANDS:
         if score >= threshold:
             return label
@@ -207,8 +226,13 @@ def assess_risk(
     # ── Virulence ────────────────────────────────────────────────────────────
     counted = {c: n for c, n in virulence_genes_by_category.items()
                if n >= MIN_GENES_PER_CATEGORY and c != "Unclassified"}
-    for category, n_genes in sorted(counted.items(), key=lambda kv: -VIRULENCE_WEIGHTS.get(kv[0], 5)):
-        weight = VIRULENCE_WEIGHTS.get(category, 5)
+    # A label that VFDB does not list is credited as "Others", and "Others" is credited
+    # once, so the sum can never pass the 100-point scale.
+    credited: set[str] = set()
+    for category, n_genes in sorted(counted.items(), key=lambda kv: -VIRULENCE_WEIGHTS.get(kv[0], DEFAULT_VIRULENCE_WEIGHT)):
+        key = category if category in VIRULENCE_WEIGHTS else "Others"
+        weight = VIRULENCE_WEIGHTS[key] if key not in credited else 0
+        credited.add(key)
         score += weight
         rationale.append(f"{category}: {n_genes} gene(s) detected (+{weight})")
     if not counted:
@@ -218,11 +242,15 @@ def assess_risk(
     amr_classes = {c: n for c, n in amr_genes_by_drug_class.items() if c != "Unclassified"}
     n_classes = len(amr_classes)
     if n_classes >= 1:
-        score += 10
-        rationale.append(f"Resistance determinants for {n_classes} drug class(es) (+10)")
+        score += AMR_ANY_CLASS_POINTS
+        rationale.append(
+            f"Resistance determinants for {n_classes} drug class(es) (+{AMR_ANY_CLASS_POINTS})"
+        )
     if n_classes >= 3:
-        score += 10
-        rationale.append(f"Multidrug pattern: {n_classes} distinct drug classes (+10)")
+        score += AMR_MULTIDRUG_POINTS
+        rationale.append(
+            f"Multidrug pattern: {n_classes} distinct drug classes (+{AMR_MULTIDRUG_POINTS})"
+        )
 
     # Last-line detection must run over EVERY asserted drug class, not the rolled-up
     # primary label. A carbapenemase such as NDM-1 asserts {carbapenem, cephalosporin,
@@ -235,25 +263,15 @@ def assess_risk(
         if any(k in cls.lower() for k in LAST_LINE_DRUG_CLASSES)
     })
     if last_line:
-        score += 15
+        score += AMR_LAST_LINE_POINTS
         rationale.append(
-            f"Last-line agent resistance detected ({', '.join(last_line)}) (+15)"
+            f"Last-line agent resistance detected ({', '.join(last_line)}) "
+            f"(+{AMR_LAST_LINE_POINTS})"
         )
 
-    raw_score = score
-    score = min(100.0, score)
+    # The weights sum to exactly MAX_SCORE (100), so the score cannot exceed the
+    # scale and no cap is applied.
     level = band_for_score(score)
-    if raw_score > 100.0:
-        rationale.append(
-            f"Score saturated: contributions summed to {raw_score:.0f} and were "
-            f"capped at 100. Samples above the ceiling are not distinguishable "
-            f"from one another by this score."
-        )
-        caveats.append(
-            f"This sample saturates the score scale (uncapped sum {raw_score:.0f} "
-            f"of a possible 165). The banded verdict is therefore a floor, not a "
-            f"ranking: a more heavily armed isolate would receive the same 100."
-        )
 
     # ── Caveats that qualify the number ──────────────────────────────────────
     caveats.append(
@@ -295,7 +313,6 @@ def assess_risk(
     return RiskAssessment(
         risk_score=score,
         risk_level=level,
-        raw_score=raw_score,
         rationale=rationale,
         virulence_categories=dict(sorted(counted.items(), key=lambda kv: -kv[1])),
         drug_classes=dict(sorted(amr_classes.items(), key=lambda kv: -kv[1])),

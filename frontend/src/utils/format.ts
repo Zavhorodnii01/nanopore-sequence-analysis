@@ -97,12 +97,10 @@ export function formatStage(stage: string): string {
 }
 
 /**
- * The score as written next to the band. A score that reached the cap of 100 is written as
- * "100 / 100, capped" (compact: "100, capped"), because the sum of contributions was cut off
- * at 100 and the number is a floor, not a measurement.
+ * The score as written next to the band. The score is a sum of whole-number weights on a
+ * 0-100 scale and is never capped, so it is written as it is: "85" (a fractional value, which
+ * the model does not produce, keeps one decimal).
  */
-export function formatScore(score: number, saturated: boolean, size: 'sm' | 'md'): string {
-  if (!saturated) return score.toFixed(1);
-  const value = Number.isInteger(score) ? String(score) : score.toFixed(1);
-  return size === 'md' ? `${value} / 100, capped` : `${value}, capped`;
+export function formatScore(score: number): string {
+  return Number.isInteger(score) ? String(score) : score.toFixed(1);
 }

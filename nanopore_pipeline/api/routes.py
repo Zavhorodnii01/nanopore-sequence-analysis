@@ -230,14 +230,10 @@ class SampleClassificationOut(BaseModel):
     payload — the most consequential thing the API returns — was undocumented
     in the OpenAPI schema and unvalidated on the way out (F38).
 
-    Three fields exist specifically so a caller cannot misread the score:
-
-    * ``risk_score`` is capped at 100 (range 0-100) and is therefore **not** a ranking key
-      once it saturates;
-    * ``risk_score_unclamped`` is the sum before the cap at 100, which is what distinguishes
-      two samples that both report 100;
-    * ``risk_score_saturated`` says whether the cap at 100 was applied, so a client can
-      present the score as a lower bound rather than a value.
+    ``risk_score`` is the plain sum of the contributions on a 0-100 scale. The weights
+    add up to exactly 100, so the score is never capped and equal scores mean equal
+    evidence. The ``risk_score_unclamped`` and ``risk_score_saturated`` fields of the
+    earlier 165-point scale no longer exist.
 
     ``virulence_categories`` and ``drug_classes`` are count maps (category or
     drug class to the number of contributing genes), not lists.
@@ -245,8 +241,6 @@ class SampleClassificationOut(BaseModel):
 
     sample_id: int
     risk_score: float
-    risk_score_unclamped: float
-    risk_score_saturated: bool
     risk_level: str
     risk_rationale: list[str] = Field(default_factory=list)
     virulence_categories: dict[str, int] = Field(default_factory=dict)

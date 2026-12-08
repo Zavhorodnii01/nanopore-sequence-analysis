@@ -282,15 +282,12 @@ export type InputKind = 'reads' | 'assembly' | 'unknown';
 export interface ClassificationResponse {
   readonly sample_id: number;
   readonly risk_level: RiskLevel;
-  /** Capped at 100 (range 0-100). When `risk_score_saturated` is true this is a floor, not a measurement. */
-  readonly risk_score: number;
-  /** Raw weighted sum before the cap at 100; equals `risk_score` when not saturated. */
-  readonly risk_score_unclamped: number;
   /**
-   * True when the category profile exceeded the top of the scale. Saturated scores
-   * must not be compared or ranked against one another (docs/AUDIT_FINDINGS.md F34).
+   * Plain sum of the contributions in `risk_rationale`, on a scale of 0-100. The weights
+   * add up to exactly 100, so the score is never capped. Bands: Critical >= 42,
+   * High >= 30, Medium >= 15, Low < 15.
    */
-  readonly risk_score_saturated: boolean;
+  readonly risk_score: number;
   readonly risk_rationale: readonly string[];
   /**
    * Detected virulence category -> gene count, ordered by descending count. Part of

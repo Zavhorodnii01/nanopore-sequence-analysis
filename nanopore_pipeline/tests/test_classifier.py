@@ -14,6 +14,7 @@ behaviour the audit disproved, and so passed while the science was wrong:
   and is asserted on ordering rather than on a hardcoded tier name.
 """
 
+import itertools
 import json
 
 import pytest
@@ -26,6 +27,8 @@ from nanopore_pipeline.models.database import (
 from nanopore_pipeline.classifier.pathogenicity import PathogenicityClassifier
 from nanopore_pipeline.classifier.risk_model import (
     assess_risk,
+    band_for_score,
+    MAX_SCORE,
     RISK_BANDS,
     VIRULENCE_WEIGHTS,
 )
@@ -275,65 +278,149 @@ class TestAbundanceComputation:
             compute_abundance({"a": ("geneA", "Adherence", 10, 1000)},
                               total_sample_bases=0, total_sample_reads=1000)
 
-class TestScoreSaturationIsVisible:
-    """The 0-100 clamp must not silently erase differences between samples (F34).
+class TestHundredPointScale:
+    """The score is a plain additive sum on a 0-100 scale with no cap.
 
-    The additive scale's maximum attainable sum is 165 (130 virulence + 35 AMR),
-    so a well-covered bacterial genome that detects the high-weight categories
-    exceeds 100 and is clamped. Five of the project's six benchmark samples
-    landed on exactly 100.0/"Critical" for this reason, which made the score
-    useless for ranking them. The clamp is retained (the scale is documented as
-    0-100), but the unclamped sum and an explicit saturation flag are now
-    reported so the ceiling is auditable rather than invisible.
+    The weights were chosen so that the largest sum any sample can reach is exactly
+    100: 78 points of virulence (15, 12, 9, three categories of 6, eight of 3) and
+    22 points of resistance (6, 6, 10). The earlier rule summed to a maximum of 165
+    and capped at 100, so every well-armed sample read 100 and could not be told
+    apart from another (F34). With no cap there is nothing to flag, and the
+    ``risk_score_unclamped`` and ``risk_score_saturated`` fields no longer exist.
     """
 
-    def _all_categories(self) -> dict[str, int]:
-        return {c: 3 for c in VIRULENCE_WEIGHTS}
+    WEIGHTS = {
+        "Exotoxin": 15, "Effector delivery system": 12, "Invasion": 9,
+        "Adherence": 6, "Immune modulation": 6, "Stress survival": 6,
+        "Exoenzyme": 3, "Motility": 3, "Biofilm": 3,
+        "Nutritional/Metabolic factor": 3,
+        "Antimicrobial activity/Competitive advantage": 3, "Regulation": 3,
+        "Post-translational modification": 3, "Others": 3,
+    }
+    AMR_BY_STATE = {
+        "none": {},
+        "one class": {"penicillin beta-lactam": 1},
+        "multidrug": {"penicillin beta-lactam": 1, "aminoglycoside": 1, "tetracycline": 1},
+        "last line": {"carbapenem": 1},
+        "multidrug and last line": {"carbapenem": 1, "aminoglycoside": 1, "tetracycline": 1},
+    }
 
-    def test_unclamped_sum_is_retained_above_the_ceiling(self):
+    def test_weights_are_the_published_ones(self):
+        assert VIRULENCE_WEIGHTS == self.WEIGHTS
+
+    def test_the_weights_sum_to_exactly_100(self):
+        assert sum(VIRULENCE_WEIGHTS.values()) == 78
+        assert MAX_SCORE == 100
+
+    def test_bands_are_the_published_ones(self):
+        assert RISK_BANDS == ((42, "Critical"), (30, "High"), (15, "Medium"), (0, "Low"))
+        for score, band in [(0, "Low"), (14, "Low"), (15, "Medium"), (29, "Medium"),
+                            (30, "High"), (41, "High"), (42, "Critical"), (100, "Critical")]:
+            assert band_for_score(score) == band, score
+
+    def test_the_maximum_profile_scores_exactly_100_and_is_not_capped(self):
         risk = assess_risk(
-            virulence_genes_by_category=self._all_categories(),
-            amr_genes_by_drug_class={"Beta-lactam": 2, "Glycopeptide": 1, "Tetracycline": 1},
+            virulence_genes_by_category={c: 3 for c in VIRULENCE_WEIGHTS},
+            amr_genes_by_drug_class=self.AMR_BY_STATE["multidrug and last line"],
             total_reads=1,
             input_kind="assembly",
         )
-        assert risk.risk_score == 100.0, "clamp must still hold the documented 0-100 scale"
-        assert risk.raw_score > 100.0, "the pre-clamp sum must survive for auditing"
-        assert risk.as_dict()["risk_score_saturated"] is True
-        assert risk.as_dict()["risk_score_unclamped"] == pytest.approx(risk.raw_score, abs=0.05)
+        assert risk.risk_score == 100.0
+        assert risk.risk_level == "Critical"
+        assert not any("saturat" in line.lower() or "capped" in line.lower()
+                       for line in risk.rationale + risk.caveats)
 
-    def test_saturation_is_disclosed_in_rationale_and_caveats(self):
-        risk = assess_risk(
-            virulence_genes_by_category=self._all_categories(),
-            amr_genes_by_drug_class={"Beta-lactam": 2, "Glycopeptide": 1, "Tetracycline": 1},
-            total_reads=1,
-            input_kind="assembly",
-        )
-        assert any("saturat" in r.lower() for r in risk.rationale), \
-            "a clamped score must say so in its rationale"
-        assert any("saturat" in c.lower() for c in risk.caveats), \
-            "a clamped score must carry a caveat against being read as a ranking"
+    def test_the_saturation_fields_are_gone_from_the_payload(self):
+        payload = assess_risk({"Exotoxin": 1}, {}).as_dict()
+        assert "risk_score_unclamped" not in payload
+        assert "risk_score_saturated" not in payload
+        assert not hasattr(assess_risk({"Exotoxin": 1}, {}), "raw_score")
 
-    def test_saturation_wording_says_capped_at_100_not_clamped(self):
+    def test_each_rationale_line_states_the_new_points(self):
         risk = assess_risk(
-            virulence_genes_by_category=self._all_categories(),
-            amr_genes_by_drug_class={"Beta-lactam": 2, "Glycopeptide": 1, "Tetracycline": 1},
-            total_reads=1,
-            input_kind="assembly",
+            {"Exotoxin": 2, "Adherence": 1, "Motility": 1},
+            {"carbapenem": 1, "aminoglycoside": 1, "tetracycline": 1},
         )
-        shown = " ".join(risk.rationale + risk.caveats).lower()
-        assert "capped at 100" in shown
-        assert "clamp" not in shown
-        assert "score scale" in shown and "risk scale" not in shown
+        assert risk.risk_score == 15 + 6 + 3 + 6 + 6 + 10
+        text = "\n".join(risk.rationale)
+        for expected in ("Exotoxin: 2 gene(s) detected (+15)", "Adherence: 1 gene(s) detected (+6)",
+                         "Motility: 1 gene(s) detected (+3)", "(+6)", "(+10)"):
+            assert expected in text
 
-    def test_an_unsaturated_sample_is_not_flagged(self):
+    def test_an_unlisted_virulence_label_cannot_push_the_score_past_100(self):
         risk = assess_risk(
-            virulence_genes_by_category={"Adherence": 1},
-            amr_genes_by_drug_class={},
-            total_reads=1,
-            input_kind="assembly",
+            {**{c: 1 for c in VIRULENCE_WEIGHTS}, "Made-up A": 1, "Made-up B": 1},
+            self.AMR_BY_STATE["multidrug and last line"],
         )
-        assert risk.raw_score <= 100.0
-        assert risk.raw_score == pytest.approx(risk.risk_score, abs=0.05)
-        assert risk.as_dict()["risk_score_saturated"] is False
-        assert not any("saturat" in r.lower() for r in risk.rationale)
+        assert risk.risk_score == 100.0
+
+    def test_unclassified_is_excluded(self):
+        assert assess_risk({"Unclassified": 7}, {"Unclassified": 3}).risk_score == 0.0
+
+
+class TestHundredPointScaleEquivalence:
+    """The 100-point weights and bands assign every profile to the band it had before.
+
+    Earlier rule: weights 25, 20, 15, 10 (x3), 5 (x8), AMR 10 / +10 / +15, capped at
+    100, bands 70 / 50 / 25. The reference below reproduces it so that the claim is
+    tested rather than asserted.
+    """
+
+    OLD_BANDS = ((70, "Critical"), (50, "High"), (25, "Medium"), (0, "Low"))
+    OLD_WEIGHTS = {
+        "Exotoxin": 25, "Effector delivery system": 20, "Invasion": 15,
+        "Adherence": 10, "Immune modulation": 10, "Stress survival": 10,
+    }
+
+    @classmethod
+    def _old_band(cls, score: float) -> str:
+        score = min(100.0, score)
+        return next(label for threshold, label in cls.OLD_BANDS if score >= threshold)
+
+    @classmethod
+    def _old_total(cls, categories: set[str], res: str) -> float:
+        total = sum(cls.OLD_WEIGHTS.get(c, 5) for c in categories)
+        if res != "none":
+            total += 10
+        if "multidrug" in res:
+            total += 10
+        if "last line" in res:
+            total += 15
+        return total
+
+    def test_all_1440_count_profiles_keep_their_band(self):
+        """Exotoxin, effector, invasion present or absent; 0-3 of the 3 mid-weight
+        categories; 0-8 of the 8 low-weight categories; five resistance states."""
+        old = {"Exotoxin": 25, "Effector delivery system": 20, "Invasion": 15}
+        new = {"Exotoxin": 15, "Effector delivery system": 12, "Invasion": 9}
+        old_res = [0, 10, 20, 25, 35]
+        new_res = [0, 6, 12, 16, 22]
+        profiles = 0
+        for exo, eff, inv in itertools.product((0, 1), repeat=3):
+            for mid in range(4):
+                for low in range(9):
+                    for r in range(5):
+                        old_sum = (exo * old["Exotoxin"] + eff * old["Effector delivery system"]
+                                   + inv * old["Invasion"] + 10 * mid + 5 * low + old_res[r])
+                        new_sum = (exo * new["Exotoxin"] + eff * new["Effector delivery system"]
+                                   + inv * new["Invasion"] + 6 * mid + 3 * low + new_res[r])
+                        assert new_sum <= 100
+                        assert band_for_score(new_sum) == self._old_band(old_sum), \
+                            (exo, eff, inv, mid, low, r, old_sum, new_sum)
+                        profiles += 1
+        assert profiles == 1440
+
+    def test_every_category_subset_through_assess_risk_keeps_its_band(self):
+        """The same check through the real function: 2^14 category subsets x 5
+        resistance states, with no score above 100."""
+        categories = list(VIRULENCE_WEIGHTS)
+        checked = 0
+        for mask in range(1 << len(categories)):
+            chosen = {c for i, c in enumerate(categories) if mask >> i & 1}
+            for state, amr in TestHundredPointScale.AMR_BY_STATE.items():
+                risk = assess_risk({c: 1 for c in chosen}, amr)
+                assert 0.0 <= risk.risk_score <= 100.0
+                assert risk.risk_level == self._old_band(self._old_total(chosen, state)), \
+                    (sorted(chosen), state)
+                checked += 1
+        assert checked == (1 << 14) * 5

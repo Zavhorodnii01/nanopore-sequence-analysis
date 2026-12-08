@@ -25,6 +25,7 @@ import {
   formatInteger,
   formatNumber,
   formatPercent,
+  formatScore,
   formatTimestamp,
 } from '../utils/format';
 import { AssemblyDecisionView } from './AssemblyDecisionView';
@@ -260,7 +261,6 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
             <RiskBadge
               level={classificationData.risk_level}
               score={classificationData.risk_score}
-              saturated={classificationData.risk_score_saturated}
               size="md"
             />
           ) : (
@@ -635,11 +635,7 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
                 >
                   <p className="risk-summary__title">
                     Composite score: {LEVEL_WORDS[classificationData.risk_level]} (
-                    {formatNumber(classificationData.risk_score, classificationData.risk_score_saturated ? 0 : 1)} / 100
-                    {classificationData.risk_score_saturated
-                      ? ', capped \u2014 lower bound'
-                      : ''}
-                    )
+                    {formatScore(classificationData.risk_score)} / 100)
                   </p>
                   {classificationData.risk_rationale.length > 0 ? (
                     <ul className="rationale">

@@ -84,9 +84,7 @@ export const amrGeneFixture: GeneCall = {
 export const classificationFixture: ClassificationResponse = {
   sample_id: 1,
   risk_level: 'High',
-  risk_score: 62.5,
-  risk_score_unclamped: 62.5,
-  risk_score_saturated: false,
+  risk_score: 37,
   risk_rationale: ['Exotoxin genes detected (12)', 'AMR genes detected (37)'],
   virulence_categories: { Exotoxin: 12, Adherence: 8 },
   drug_classes: { cephalosporin: 6, carbapenem: 2 },
@@ -209,21 +207,14 @@ export const assemblyClassificationFixture: ClassificationResponse = {
 };
 
 /**
- * A sample whose weighted category sum exceeded the top of the scale. The API
- * caps `risk_score` at 100 and sets `risk_score_saturated`; the unclamped sum is
- * retained so clients can state that the verdict is a floor
- * (docs/AUDIT_FINDINGS.md F34). Values match sample 5 of the shipped database.
+ * A sample at the top of the scale. The weights add up to exactly 100, so a score of 100
+ * is the plain maximum (every virulence category and every resistance term), not a capped
+ * value, and the API has no fields that say otherwise.
  */
-export const saturatedClassificationFixture: ClassificationResponse = {
+export const maximumScoreClassificationFixture: ClassificationResponse = {
   ...classificationFixture,
   risk_level: 'Critical',
   risk_score: 100,
-  risk_score_unclamped: 140,
-  risk_score_saturated: true,
-  caveats: [
-    'This sample saturates the score scale (uncapped sum 140 of a possible 165). The banded verdict is therefore a floor, not a ranking: a more heavily armed isolate would receive the same 100.',
-    ...classificationFixture.caveats,
-  ],
 };
 
 /** Wording of the server's `AUTO_THRESHOLD_BASIS` (config/settings.py). */

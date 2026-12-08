@@ -268,24 +268,23 @@ class PathogenicityReporter:
         score = getattr(risk, "risk_score", None)
         band = getattr(risk, "risk_level", "Not available")
         # The band is written as in the thesis and the web interface ("Composite score:
-        # critical"). A score that hit the cap of 100 is labelled as capped, so that
-        # "100 / 100" is not read as a measurement (risk_model.RiskAssessment.raw_score).
-        capped = getattr(risk, "raw_score", 0.0) > 100.0
+        # critical"). The score is the plain sum of the weights on a 0-100 scale, so
+        # nothing is capped. The grey steps of the gauge follow the band boundaries in
+        # risk_model.RISK_BANDS (Low < 15, Medium < 30, High < 42, Critical >= 42).
         fig.add_trace(
             go.Indicator(
                 mode="gauge+number",
                 value=score,
-                number={"suffix": " / 100, capped" if capped else " / 100"},
+                number={"suffix": " / 100"},
                 title={"text": f"<b>Composite score: {band.lower()}</b>"},
                 gauge={
                     "axis": {"range": [0, 100]},
                     "bar": {"color": RISK_COLOURS.get(band, "#999")},
                     "steps": [
-                        {"range": [0, 20], "color": "#f2f2f2"},
-                        {"range": [20, 40], "color": "#e8e8e8"},
-                        {"range": [40, 60], "color": "#dedede"},
-                        {"range": [60, 80], "color": "#d4d4d4"},
-                        {"range": [80, 100], "color": "#cacaca"},
+                        {"range": [0, 15], "color": "#f2f2f2"},
+                        {"range": [15, 30], "color": "#e4e4e4"},
+                        {"range": [30, 42], "color": "#d6d6d6"},
+                        {"range": [42, 100], "color": "#c8c8c8"},
                     ],
                 },
             ),

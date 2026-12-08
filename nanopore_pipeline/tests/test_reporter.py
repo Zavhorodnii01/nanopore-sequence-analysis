@@ -326,13 +326,22 @@ class TestReportingStepWiring:
         assert [a.text for a in fig.layout.annotations[:2]] == ["Sample composite score", "Evidence by category"]
         assert fig.data[0].number.suffix == " / 100"
 
-    def test_capped_score_is_labelled_as_capped(self, reporter, profiles):
+    def test_a_score_of_100_is_a_plain_value_not_a_capped_one(self, reporter, profiles):
         from types import SimpleNamespace
 
-        risk = SimpleNamespace(risk_score=100.0, risk_level="Critical", raw_score=140.0,
+        risk = SimpleNamespace(risk_score=100.0, risk_level="Critical",
                                rationale=[], caveats=[])
         fig = reporter.plot_risk_dashboard(profiles, "sample", save_html=False, risk=risk)
-        assert fig.data[0].number.suffix == " / 100, capped"
+        assert fig.data[0].number.suffix == " / 100"
+        assert "capped" not in fig.data[0].number.suffix
+
+    def test_gauge_steps_follow_the_band_boundaries(self, reporter, profiles):
+        fig = reporter.plot_risk_dashboard(profiles, "sample", save_html=False)
+        steps = [tuple(step.range) for step in fig.data[0].gauge.steps]
+        boundaries = sorted(threshold for threshold, _ in RISK_BANDS)
+        assert steps == [(boundaries[i], boundaries[i + 1] if i + 1 < len(boundaries) else 100)
+                         for i in range(len(boundaries))]
+        assert tuple(fig.data[0].gauge.axis.range) == (0, 100)
 
     def test_dashboard_hides_abundance_for_assembled_input(self, reporter, profiles):
         fig = reporter.plot_risk_dashboard(profiles, "assembly", save_html=False,

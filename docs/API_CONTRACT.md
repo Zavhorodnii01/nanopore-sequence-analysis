@@ -176,8 +176,7 @@ assembly step.
 
 ### `GET /api/samples/{sample_id}/classification`
 ```json
-{"sample_id": 1, "risk_level": "High", "risk_score": 62.5,
- "risk_score_unclamped": 62.5, "risk_score_saturated": false,
+{"sample_id": 1, "risk_level": "High", "risk_score": 37.0,
  "risk_rationale": ["Exotoxin genes detected (12)", "AMR genes detected (37)"],
  "virulence_categories": {"Exotoxin": 12, "Adherence": 8},
  "drug_classes": {"cephalosporin": 6, "carbapenem": 2},
@@ -210,16 +209,16 @@ names the subset of `drug_classes` the risk model treats as last-line agents. To
 with `risk_rationale` these form the score's audit trail — the contributions it was
 computed from, so a reader can check the verdict rather than take it.
 
-**`risk_score`** is capped at 100 (range 0--100). **`risk_score_unclamped`** is the
-raw weighted sum before the cap at 100, and **`risk_score_saturated`** is `true` when the
-two differ — that is, when the sample's category profile exceeded the top of the
-scale. A saturated score is a *floor*: two saturated samples with different
-unclamped sums both report 100, so saturated scores must not be compared or ranked
-against one another. Clients displaying `risk_score` must indicate saturation when
-the flag is set rather than presenting 100 as a measured value; the corresponding
-`caveats` entry states the unclamped sum and the attainable maximum. The band
-boundaries and category weights are expert-assigned and have not been calibrated
-against labelled clinical outcomes (see `docs/AUDIT_FINDINGS.md` F34).
+**`risk_score`** is the plain sum of the contributions in `risk_rationale`, on a scale
+of 0--100. The weights add up to exactly 100 (78 for virulence, 22 for resistance), so
+the score is never capped and two samples with the same score have the same
+contributions. The bands are `Critical` >= 42, `High` >= 30, `Medium` >= 15 and `Low`
+below 15. They assign every combination of virulence categories and resistance terms to
+the band that the earlier rule (maximum 165, capped at 100, bands 70 / 50 / 25) gave
+it. The earlier `risk_score_unclamped` and `risk_score_saturated` fields were removed
+together with the cap. The category weights and band boundaries are expert-assigned and
+have not been calibrated against labelled clinical outcomes (see
+`docs/AUDIT_FINDINGS.md` F34).
 
 **`input_kind`** is `"reads"`, `"assembly"` or `"unknown"`, determined from read-length
 statistics (`nanopore_pipeline/utils/input_kind.py`).

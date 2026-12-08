@@ -379,19 +379,21 @@ class TestTypeScriptMirrorInSync:
             f"{sorted(declared - emitted)}"
         )
 
-    def test_saturation_fields_are_declared(self, client):
-        """The F34 fields specifically: a clamped score is uninterpretable without them."""
+    def test_score_cap_fields_are_gone(self, client):
+        """The 100-point scale has no cap, so the F34 saturation fields were removed."""
         body = client.get("/api/samples/1/classification").json()
-        for field in ("risk_score", "risk_score_unclamped", "risk_score_saturated"):
-            assert field in body, f"{field} missing from classification response"
+        assert "risk_score" in body
+        for field in ("risk_score_unclamped", "risk_score_saturated"):
+            assert field not in body, f"{field} should no longer be emitted"
         declared = self._ts_interface_fields("ClassificationResponse")
-        assert {"risk_score_unclamped", "risk_score_saturated"} <= declared
+        assert not {"risk_score_unclamped", "risk_score_saturated"} & declared
 
-    def test_contract_document_describes_saturation(self):
-        """The document a client author reads must not omit the flag they need."""
+    def test_contract_document_describes_the_hundred_point_scale(self):
+        """The document a client author reads must state the scale and the bands."""
         doc = (_REPO_ROOT / "docs" / "API_CONTRACT.md").read_text(encoding="utf-8")
-        assert "risk_score_saturated" in doc
-        assert "risk_score_unclamped" in doc
+        assert "risk_score_saturated" in doc and "removed" in doc
+        assert "never capped" in doc
+        assert "`Critical` >= 42" in doc and "`High` >= 30" in doc and "`Medium` >= 15" in doc
 
 
 def test_classification_declares_a_response_model(client):
@@ -413,8 +415,7 @@ def test_classification_declares_a_response_model(client):
     assert "__" not in name, f"schema name is module-qualified: {name}"
 
     props = spec["components"]["schemas"][name]["properties"]
-    for field in ("risk_score", "risk_score_unclamped", "risk_score_saturated",
-                  "risk_level", "caveats", "input_kind", "abundance_interpretable",
+    for field in ("risk_score", "risk_level", "caveats", "input_kind", "abundance_interpretable",
                   "categories", "genes"):
         assert field in props, f"{field} missing from {name}"
 

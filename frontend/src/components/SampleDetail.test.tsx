@@ -8,21 +8,17 @@ import {
   mixedPreviewFixture,
   jobFixture,
   sampleDetailFixture,
-  saturatedClassificationFixture,
+  maximumScoreClassificationFixture,
 } from '../test/fixtures';
 
 /**
- * The scientific property under test: the composite score is an additive sum capped at
- * [0, 100], but the attainable sum is 165. Any sample detecting the high-weight
- * virulence categories therefore reaches the ceiling, and two saturated samples with
- * different underlying sums both report 100 (F34). Presenting that ceiling as a plain
- * measurement would assert an equality the model does not support, so the detail view
- * must mark a saturated score as a lower bound and must surface the caveats the
- * classifier attaches.
+ * The scientific property under test: the composite score is a plain additive sum on a
+ * scale of 0 to 100. The weights add up to exactly 100, so nothing is capped, and the detail
+ * view must present the score as a plain value (no lower-bound or capped wording) and must
+ * surface the caveats the classifier attaches. Bands: Critical >= 42, High >= 30, Medium >= 15.
  *
  * Recharts reports zero width in jsdom, so chart geometry is not observable. These
- * assertions target the score text, the risk badge and the caveat list — the disclosure
- * is visible in all three.
+ * assertions target the score text, the risk badge and the caveat list.
  */
 
 const mockGetSample = vi.fn();
@@ -319,61 +315,35 @@ describe('SampleDetail', () => {
     });
   });
 
-  describe('when the risk score is NOT saturated', () => {
-    beforeEach(() => {
+  describe('the composite score', () => {
+    it('presents the score as a plain whole number out of 100', async () => {
       mockGetClassification.mockResolvedValue(classificationFixture);
-    });
-
-    it('presents the score as a plain measurement with no lower-bound marker', async () => {
       render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
       const score = await screen.findByText(/\/ 100/);
-      expect(score.textContent).not.toContain('\u2265');
-      expect(score.textContent).not.toMatch(/saturat/i);
-    });
-  });
-
-  describe('when the risk score IS saturated', () => {
-    beforeEach(() => {
-      mockGetClassification.mockResolvedValue(saturatedClassificationFixture);
+      expect(score.textContent).toContain('Composite score: high');
+      expect(score.textContent).toContain('37 / 100');
+      expect(score.textContent).not.toMatch(/capped|lower bound|saturat|\u2265/i);
     });
 
-    it('marks the score as a lower bound rather than a measurement', async () => {
+    it('presents the maximum score of 100 as a plain value, not as a capped one', async () => {
+      mockGetClassification.mockResolvedValue(maximumScoreClassificationFixture);
       render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
-      await screen.findByText(/lower bound/i);
-      const score = document.querySelector('.risk-summary__title') as HTMLElement;
-      expect(score.textContent).not.toContain('\u2265');
+      const score = await screen.findByText(/\/ 100/);
       expect(score.textContent).toContain('Composite score: critical');
-      expect(score.textContent).toMatch(/100 \/ 100, capped/);
-      expect(score.textContent).toMatch(/lower bound/i);
+      expect(score.textContent).toContain('100 / 100');
+      expect(score.textContent).not.toMatch(/capped|lower bound|saturat/i);
+      expect(document.querySelector('[data-saturated]')).toBeNull();
     });
 
     it('renders every caveat the classifier attached', async () => {
+      mockGetClassification.mockResolvedValue(classificationFixture);
       render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
       await waitFor(() => {
         expect(mockGetClassification).toHaveBeenCalled();
       });
-      for (const caveat of saturatedClassificationFixture.caveats) {
+      for (const caveat of classificationFixture.caveats) {
         expect(await screen.findByText(caveat)).toBeTruthy();
       }
-    });
-
-    it('states the unclamped sum so two saturated samples are distinguishable', async () => {
-      render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
-      await waitFor(() => {
-        expect(mockGetClassification).toHaveBeenCalled();
-      });
-      const unclamped = String(saturatedClassificationFixture.risk_score_unclamped);
-      const body = document.body.textContent ?? '';
-      expect(body).toContain(unclamped.split('.')[0] as string);
-    });
-
-    it('passes the saturation flag to the risk badge', async () => {
-      render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
-      await waitFor(() => {
-        expect(mockGetClassification).toHaveBeenCalled();
-      });
-      const badge = document.querySelector('[data-saturated="true"]');
-      expect(badge).not.toBeNull();
     });
   });
 });

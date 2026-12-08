@@ -288,9 +288,8 @@ def _alignment(w: Workflow, request: AlignmentRequest) -> None:
     searched_input = ctx.alignment_input
     with TemporaryDirectory(prefix='nanopore-staged-reads-') as tmp_dir:
         if w.contig_fingerprint is None:
-            with w.source.open('rb') as fh:
-                compressed = fh.read(2) == b'\x1f\x8b'
-            if ctx.stats.detected_format.value == 'fastq' or compressed:
+            from nanopore_pipeline.utils.sequence_io import needs_fasta_conversion
+            if needs_fasta_conversion(w.source):
                 from nanopore_pipeline.api import sample_storage
                 from nanopore_pipeline.utils.sequence_io import filter_reads_to_fasta
                 normalized = Path(tmp_dir) / 'input.fasta'

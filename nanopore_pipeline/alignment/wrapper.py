@@ -45,6 +45,7 @@ from nanopore_pipeline.models.database import (
     AlignmentHit, Sample, VirulenceFactorEntry, AMREntry,
 )
 from nanopore_pipeline.utils.logging_config import setup_logging
+from nanopore_pipeline.utils.sequence_io import fasta_for_search
 
 logger = setup_logging("alignment.wrapper")
 
@@ -461,13 +462,19 @@ class AlignmentWrapper:
         # opaque `blastn ... returned non-zero exit status 3` and the reference indexes
         # had to be built by hand — the pipeline was not reproducible from a fresh
         # clone (docs/AUDIT_FINDINGS.md F16).
-        if tool == "blastn":
-            self.ensure_blast_db(blast_db_path)
-            result_file = self.run_blastn(sample_path, blast_db_path, word_size=word_size)
-        elif tool == "diamond":
-            result_file = self.run_diamond_blastx(sample_path, blast_db_path)
-        else:
+        if tool not in ("blastn", "diamond"):
             raise ValueError(f"Unknown alignment tool: {tool}")
+        # blastn reads FASTA only. A FASTQ or gzip sample (raw reads searched without
+        # assembly) is converted to FASTA first, keeping every read; plain FASTA and
+        # contigs are passed through unchanged (sequence_io.fasta_for_search). Every
+        # caller goes through here: the pipeline steps, the website's staged workflow
+        # and the older /run and /align routes.
+        with fasta_for_search(sample_path) as query_path:
+            if tool == "blastn":
+                self.ensure_blast_db(blast_db_path)
+                result_file = self.run_blastn(query_path, blast_db_path, word_size=word_size)
+            else:
+                result_file = self.run_diamond_blastx(query_path, blast_db_path)
 
         raw_hits = self.parse_blast6(result_file)
         # None means "use the settings default", so an unspecified threshold keeps the

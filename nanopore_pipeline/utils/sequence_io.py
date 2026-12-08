@@ -28,9 +28,11 @@ from __future__ import annotations
 
 import gzip
 from collections import Counter
+from contextlib import contextmanager
 import logging
 import random
 from dataclasses import dataclass, field
+from tempfile import TemporaryDirectory
 from enum import Enum
 from pathlib import Path
 from typing import IO, Iterator, Sequence
@@ -464,6 +466,45 @@ def filter_reads_to_fasta(input_path: Path | str, output_path: Path | str,
 
     retained = write_fasta(_kept(), output_path)
     return retained, total
+
+
+def needs_fasta_conversion(path: Path | str) -> bool:
+    """True when ``blastn -query`` cannot read the file as it is.
+
+    BLAST reads plain FASTA only. FASTQ (detected from the content, whatever the file
+    is called) and gzip-compressed files must be converted first. Plain FASTA, which
+    includes assembler contigs and reference genomes, is used unchanged.
+    """
+    path = Path(path)
+    with open(path, "rb") as probe:
+        if probe.read(2) == b"\x1f\x8b":
+            return True
+    return detect_format(path) is SequenceFormat.FASTQ
+
+
+@contextmanager
+def fasta_for_search(path: Path | str) -> Iterator[Path]:
+    """Yield a file that the sequence search can read: ``path`` itself or a FASTA copy.
+
+    FASTQ and gzip input is converted with every read kept
+    (``filter_reads_to_fasta(path, copy, 0)``, the conversion the website's staged
+    workflow applies before its search). The copy lives in a temporary folder that is
+    removed when the ``with`` block ends. Plain FASTA is passed through untouched, so
+    its search results do not change.
+
+    Before this, a FASTQ file reached ``blastn -query`` as it was. BLAST read every
+    quality line that starts with '>' as a FASTA header, so the search ran on
+    fragments of reads and quality strings instead of the reads.
+    """
+    path = Path(path)
+    if not needs_fasta_conversion(path):
+        yield path
+        return
+    with TemporaryDirectory(prefix="nanopore-search-input-") as tmp:
+        converted = Path(tmp) / f"{path.name}.search.fasta"
+        kept, total = filter_reads_to_fasta(path, converted, 0)
+        logger.info("Converted %s to FASTA for the search (%d of %d reads)", path.name, kept, total)
+        yield converted
 
 
 def subsample_to_coverages(input_path: Path | str, genome_size: int,

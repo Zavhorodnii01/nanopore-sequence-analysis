@@ -11,6 +11,9 @@ Gene identifiers differ between the two tools, so they are mapped to a shared ke
                                                  ABRicate ACCESSION column)
   VFDB   protein accession "WP_..."            (pipeline VFG id -> accession through our FASTA
                                                  header ">VFGxxxxx(gb|WP_...)", ABRicate ACCESSION)
+         or the VFG id itself                  (the 120 Set A entries whose header has no "(gb|...)"
+                                                 field: the ABRicate database built from the same FASTA
+                                                 uses the VFG id as ACCESSION for them)
 Genes found only by the pipeline are also checked by position: do they sit at a locus that
 ABRicate reported with another database entry (same place, different entry)?
 
@@ -43,16 +46,36 @@ REFERENCES = {"T1_ecoli_sakai": "ecoli_O157H7_reference.fasta",
               "T4_mrsa252": "mrsa_reference.fasta"}
 ABRICATE_SETTINGS = {"pipeline_cutoffs_70_60": (70, 60), "abricate_default_80_80": (80, 80)}
 CARD_RE = re.compile(r"^gb\|([^|]+)\|[+-]\|(\d+-\d+)\|")
-VFDB_HEADER_RE = re.compile(r"^>(VFG\d+)\(gb\|([^)]+)\)")
+VFG_ID_RE = re.compile(r"VFG\d+")
+VFDB_GB_RE = re.compile(r"\(gb\|([^)]+)\)")
+
+
+def vfdb_accession(entry_id: str) -> str | None:
+    """Comparison key of one VFDB entry, from the first token of its FASTA header.
+
+    The protein accession inside "(gb|...)" when the header has one, otherwise the VFG id.
+    This is the rule the ABRicate database builder applies (kaggle/phase2/run_phase2.py),
+    so both tools get the same key for every entry.
+    """
+    vfg = VFG_ID_RE.match(entry_id)
+    if not vfg:
+        return None
+    gb = VFDB_GB_RE.search(entry_id)
+    return gb.group(1) if gb else vfg.group(0)
 
 
 def vfdb_accession_map() -> dict[str, str]:
+    """VFG id -> comparison key for every entry of the VFDB FASTA (no entry is left out)."""
     mapping = {}
-    with open(settings.VFDB_FASTA, encoding="utf-8") as fh:
+    # errors="replace": the FASTA can carry latin-1 bytes in descriptions (sequence_io does the same)
+    with open(settings.VFDB_FASTA, encoding="utf-8", errors="replace") as fh:
         for line in fh:
-            m = VFDB_HEADER_RE.match(line)
-            if m:
-                mapping[m.group(1)] = m.group(2)
+            if not line.startswith(">"):
+                continue
+            tokens = line[1:].split(None, 1)
+            key = vfdb_accession(tokens[0]) if tokens else None
+            if key:
+                mapping[VFG_ID_RE.match(tokens[0]).group(0)] = key
     return mapping
 
 
@@ -69,7 +92,10 @@ def shared_key(source: str, gene_id: str, vf_map: dict[str, str]) -> str | None:
     if source == "CARD":
         m = CARD_RE.match(gene_id)
         return norm_range(f"{m.group(1)}:{m.group(2)}") if m else None
-    return vf_map.get(gene_id)
+    key = vf_map.get(gene_id)
+    if key is None and VFG_ID_RE.fullmatch(gene_id):
+        key = gene_id  # entry without "(gb|...)": the VFG id is the key, as in the ABRicate database
+    return key
 
 
 def run_pipeline(runner: PipelineRunner, name: str, fasta: Path, word_size: int,
@@ -124,11 +150,14 @@ def compare(ours: dict, vf_map: dict, ab_rows: dict[str, list[dict]]) -> dict:
     out = {}
     for source, db in (("CARD", "card"), ("VFDB", "vfdb")):
         our_keys: dict[str, str] = {}
+        unkeyed = []
         for src, gid in ours["genes"]:
             if src == source:
                 key = shared_key(src, gid, vf_map)
                 if key:
                     our_keys[key] = gid
+                else:
+                    unkeyed.append(gid)  # would be dropped from the comparison: reported, never silent
         rows = ab_rows[db]
         ab_key_of = {r["ACCESSION"] if source == "VFDB" else norm_range(r["ACCESSION"]): r for r in rows}
         ab_keys = set(ab_key_of)
@@ -152,7 +181,8 @@ def compare(ours: dict, vf_map: dict, ab_rows: dict[str, list[dict]]) -> dict:
                 ab_same_place.append(k)
         out[source] = {
             "only_abricate_but_same_locus_as_a_pipeline_gene": len(ab_same_place),
-            "pipeline_genes": len(our_keys), "abricate_genes": len(ab_keys), "both": len(both),
+            "pipeline_genes": len(our_keys), "pipeline_genes_without_key": sorted(unkeyed),
+            "abricate_genes": len(ab_keys), "both": len(both),
             "only_pipeline": len(only_ours), "only_abricate": len(only_ab),
             "only_pipeline_but_same_locus_as_an_abricate_call": len(same_locus),
             "jaccard": round(len(both) / len(our_keys.keys() | ab_keys), 4) if (our_keys or ab_keys) else None,

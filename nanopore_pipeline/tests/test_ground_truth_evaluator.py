@@ -169,3 +169,22 @@ class TestFailureReasons:
     def test_detailed_table_says_so_when_nothing_was_missed(self, evaluator):
         report = evaluator.evaluate({"A": ["g1"]}, [FakeProfile("A", ["g1"])], "s")
         assert "All expected genes were detected" in report.detailed_error_table()
+
+
+class TestPerCategoryRecall:
+    """The recall field of each category: found expected genes / expected genes.
+
+    The tests above check ``overall_recall``, which recomputes from the counts. This checks
+    the per-category ``recall`` that the summary table prints, with more expected genes
+    than detected ones, so a denominator taken from the detected side would give a
+    different number.
+    """
+
+    def test_denominator_is_the_number_of_expected_genes(self, evaluator):
+        profiles = [FakeProfile("Adherence", ["fimA", "unrelatedX"])]
+        truth = {"Adherence": ["fimA", "fimC", "fimD", "fimH"]}
+
+        category = evaluator.evaluate(truth, profiles, "s").categories[0]
+
+        assert (category.found_count, category.total_count) == (1, 4)
+        assert category.recall == pytest.approx(0.25)

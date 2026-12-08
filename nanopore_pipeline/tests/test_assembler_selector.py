@@ -57,6 +57,11 @@ class TestConfig:
         cfg = PipelineConfig(sample_name="s", fasta_path=tmp_path / "x.fa", assembler="unicycler")
         assert not hasattr(cfg, "assembly_fallback")
 
+    def test_a_failed_assembly_stops_the_run_by_default(self, tmp_path):
+        """The command-line default matches the website: no silent switch to raw reads."""
+        cfg = PipelineConfig(sample_name="s", fasta_path=tmp_path / "x.fa", assembler="unicycler")
+        assert cfg.require_assembly_success is True
+
     def test_auto_is_accepted(self, tmp_path):
         cfg = PipelineConfig(sample_name="s", fasta_path=tmp_path / "x.fa",
                              assembler="auto", genome_size_bp=5_000_000)
@@ -72,9 +77,9 @@ class TestConfig:
             PipelineConfig(sample_name="s", fasta_path=tmp_path / "x.fa", genome_size_bp=bad)
 
 
-def _ctx(tmp_path, coverage, genome_size=GENOME):
+def _ctx(tmp_path, coverage, genome_size=GENOME, **options):
     cfg = PipelineConfig(sample_name="s", fasta_path=tmp_path / "reads.fa",
-                         assembler="auto", genome_size_bp=genome_size)
+                         assembler="auto", genome_size_bp=genome_size, **options)
     ctx = PipelineContext(config=cfg)
     ctx.stats.lengths = _lengths(coverage)
     ctx.alignment_input = cfg.fasta_path
@@ -120,18 +125,34 @@ class TestAssemblyStepAuto:
         assert ctx.assembly_status == "flye_success"
         uni.assemble.assert_not_called()
 
-    def test_failed_unicycler_is_recorded_and_flye_is_not_started(self, tmp_path):
+    @staticmethod
+    def _failing_unicycler():
         flye, uni = MagicMock(), MagicMock()
         uni.mode = "normal"
         uni.assemble.return_value = MagicMock(
             success=False, contig_path=None, contigs=0, n50=0, total_bases=0,
             mean_contig_length=0.0, error_message="miniasm assembly failed", contig_lengths=[])
+        return flye, uni
+
+    def test_failed_unicycler_is_recorded_and_the_run_stops(self, tmp_path):
+        """Default (command line and website alike): no Flye, no raw reads, the run stops."""
+        flye, uni = self._failing_unicycler()
         ctx = _ctx(tmp_path, settings.AUTO_UNICYCLER_MIN_COVERAGE + 5)
-        AssemblyStep(flye, uni).execute(ctx)
+        assert ctx.config.require_assembly_success is True
+        with pytest.raises(RuntimeError, match="Unicycler assembly failed.*stopped before alignment"):
+            AssemblyStep(flye, uni).execute(ctx)
         uni.assemble.assert_called_once()
         flye.assemble.assert_not_called()
         assert ctx.assembly_status == "unicycler_failed"
         assert ctx.assembly_decision["outcome"]["status"] == "unicycler_failed"
+
+    def test_raw_reads_continue_only_when_the_caller_asks_for_it(self, tmp_path):
+        flye, uni = self._failing_unicycler()
+        ctx = _ctx(tmp_path, settings.AUTO_UNICYCLER_MIN_COVERAGE + 5,
+                   require_assembly_success=False)
+        AssemblyStep(flye, uni).execute(ctx)
+        flye.assemble.assert_not_called()
+        assert ctx.assembly_status == "unicycler_failed"
         assert ctx.alignment_input == ctx.config.fasta_path   # the raw reads continue
 
     def test_unknown_genome_size_skips_assembly(self, tmp_path):

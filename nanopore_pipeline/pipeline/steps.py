@@ -93,7 +93,10 @@ class AssemblyStep(PipelineStep):
 
     On success the alignment steps use the contigs instead of raw reads,
     which removes read-overlap inflation of hit counts. On failure the
-    pipeline continues with raw reads rather than aborting.
+    failure is recorded in the decision record and the run stops before
+    alignment (``require_assembly_success``, default True). No other
+    assembler is started in its place. Only a caller that sets
+    ``require_assembly_success=False`` continues with the raw reads.
     """
 
     stage = Stage.ASSEMBLY

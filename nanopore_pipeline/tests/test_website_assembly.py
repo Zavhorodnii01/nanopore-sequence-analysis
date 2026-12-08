@@ -113,9 +113,17 @@ def test_strict_failure_stops_before_alignment_and_fails_job(tmp_path, monkeypat
     assert queries == []
 
 
-def test_legacy_assembly_failure_can_still_align_reads(tmp_path, monkeypatch):
+def test_command_line_default_also_stops_after_a_failed_assembly(tmp_path, monkeypatch):
     runner, reads, _, queries = runner_with_assembly(tmp_path, monkeypatch, False)
-    runner.run(PipelineConfig(sample_name='legacy', fasta_path=reads, assembler='flye'))
+    with pytest.raises(RuntimeError, match='before alignment'):
+        runner.run(PipelineConfig(sample_name='cli', fasta_path=reads, assembler='flye'))
+    assert queries == []
+
+
+def test_assembly_failure_aligns_reads_only_when_the_caller_opts_out(tmp_path, monkeypatch):
+    runner, reads, _, queries = runner_with_assembly(tmp_path, monkeypatch, False)
+    runner.run(PipelineConfig(sample_name='legacy', fasta_path=reads, assembler='flye',
+                              require_assembly_success=False))
     assert queries == [reads, reads]
 
 

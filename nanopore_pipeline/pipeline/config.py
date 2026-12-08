@@ -51,8 +51,12 @@ class PipelineConfig:
     # One field instead of the old perform_assembly + assembler pair, which
     # allowed the contradictory state (perform_assembly=True, assembler="none").
     assembler: str = "none"
-    # Interactive callers can require assembly rather than silently analyse reads.
-    require_assembly_success: bool = False
+    # A failed assembly stops the run before alignment (default, as on the website).
+    # No other assembler is started and the raw reads are not searched in its place,
+    # so a result always comes from the route that was requested. A caller that wants
+    # the earlier behaviour (record the failure, then search the raw reads) must set
+    # this to False explicitly.
+    require_assembly_success: bool = True
     # Expected genome size, needed by assembler="auto" to estimate coverage. None means
     # unknown (e.g. a mixed sample); "auto" then aligns the raw reads.
     genome_size_bp: Optional[int] = None

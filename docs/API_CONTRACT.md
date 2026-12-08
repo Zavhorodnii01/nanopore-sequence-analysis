@@ -115,7 +115,7 @@ reads it would pass to an assembler (reads of at least
 | `mixed_or_unknown` | must be omitted | No assembly: the raw reads are searched, because the coverage of a single genome cannot be estimated. |
 
 Rule for a single isolate (cut-offs in `config/settings.py`): estimated coverage
-below 10x selects `none`, from 10x up to (not including) 25x selects `flye`
+below 8x selects `none`, from 8x up to (not including) 25x selects `flye`
 (isolate mode, `--genome-size` taken from `genome_size_bp`), and 25x or above
 selects `unicycler`. An input that already looks assembled (few, very long
 sequences) selects `none` whatever the coverage. The cut-offs are provisional:
@@ -151,8 +151,8 @@ the two preview routes.
  "sample_composition": "single_isolate", "genome_size_bp": 5500000,
  "estimated_coverage": 14.2, "assembler_input_bases": 78100000,
  "min_read_length": 1000,
- "reason": "estimated coverage 14.2x is between the provisional 10x and 25x cut-offs",
- "thresholds": {"min_assembly_coverage": 10.0, "unicycler_min_coverage": 25.0},
+ "reason": "estimated coverage 14.2x is between the provisional 8x and 25x cut-offs",
+ "thresholds": {"min_assembly_coverage": 8.0, "unicycler_min_coverage": 25.0},
  "provisional": true, "threshold_basis": "Provisional research thresholds. ...",
  "flye_mode": "isolate", "flye_genome_size": "5.5m",
  "outcome": {"status": "...", "searched": "contigs", "contigs": 3,

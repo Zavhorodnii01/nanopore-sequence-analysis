@@ -51,8 +51,6 @@ class PipelineConfig:
     # One field instead of the old perform_assembly + assembler pair, which
     # allowed the contradictory state (perform_assembly=True, assembler="none").
     assembler: str = "none"
-    # If Unicycler fails, retry with Flye at a relaxed min-read length.
-    assembly_fallback: bool = True
     # Interactive callers can require assembly rather than silently analyse reads.
     require_assembly_success: bool = False
     # Expected genome size, needed by assembler="auto" to estimate coverage. None means

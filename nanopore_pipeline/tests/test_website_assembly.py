@@ -44,7 +44,6 @@ def test_analysis_forwards_assembly_choice(client, monkeypatch, body, expected):
     config = observed['config']
     assert config.assembler == expected
     assert config.require_assembly_success is (expected != 'none')
-    assert config.assembly_fallback is False
     assert stages == ['read_statistics', 'assembly', 'alignment_virulence', 'alignment_amr',
                       'classification', 'report']
 

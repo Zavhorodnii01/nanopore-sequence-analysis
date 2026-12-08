@@ -798,7 +798,6 @@ def analyse_sample(sample_id: int, request: AnalyseRequest | None = None) -> Job
             min_identity=request.min_identity,
             min_gene_coverage=request.min_coverage,
             assembler=request.assembler,
-            assembly_fallback=False,
             require_assembly_success=selected != "none",
             sample_composition=request.sample_composition,
             genome_size_bp=request.genome_size_bp,

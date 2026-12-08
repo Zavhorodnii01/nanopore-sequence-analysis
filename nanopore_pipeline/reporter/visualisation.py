@@ -803,9 +803,7 @@ class PathogenicityReporter:
             if ar and ar.success:
                 n_in = result.fasta_stats.total_reads
                 tool_label = ar.assembly_dir.name if ar.assembly_dir and "flye" in str(ar.assembly_dir).lower() else "Unicycler (normal)"
-                if ar.assembly_dir and "flye_fallback" in str(ar.assembly_dir):
-                    tool_label = "Flye (Unicycler fallback)"
-                elif ar.assembly_dir and "flye" in str(ar.assembly_dir).lower():
+                if ar.assembly_dir and "flye" in str(ar.assembly_dir).lower():
                     tool_label = "Flye"
                 rows_html = (
                     f'<div class="stat-row"><span class="stat-label">Tool</span>'

@@ -32,7 +32,7 @@ describe('AssemblyDecisionView', () => {
     render(<AssemblyDecisionView decision={autoFlyePreviewFixture} title="Preview" />);
     expect(screen.getByText('Automatic, provisional rule')).toBeInTheDocument();
     expect(
-      screen.getByText('below 10x: no assembly; 10x to below 25x: Flye; 25x and above: Unicycler'),
+      screen.getByText('below 8x: no assembly; 8x to below 25x: Flye; 25x and above: Unicycler'),
     ).toBeInTheDocument();
     expect(screen.getByText(/≈ 15\.2x \(estimate; depends on the genome size\)/)).toBeInTheDocument();
     expect(screen.getByText(/in reads ≥ 1,000 bp/)).toBeInTheDocument();

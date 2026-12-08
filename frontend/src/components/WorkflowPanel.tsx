@@ -176,7 +176,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
         expectedErrorRate={workflow?.statistics?.expected_error_rate} /> : null}
       {settingsError ? <p role="status" className="small">{settingsError}</p> : null}
       {assembler === 'auto' ? <div className="stack">
-        <p className="muted small">The rule uses filtered read bases and your expected genome size. Below 10× it searches reads; 10–25× selects Flye; 25× or more selects Unicycler. These provisional cutoffs come from limited evidence and are not clinical validation.</p>
+        <p className="muted small">The rule uses filtered read bases and your expected genome size. Below 8× it searches reads; 8–25× selects Flye; 25× or more selects Unicycler. These provisional cutoffs come from limited evidence and are not clinical validation.</p>
         <label className="field"><span>Sample type for automatic selection</span>
           <select value={composition} onChange={(event) => setComposition(event.target.value as SampleComposition | '')} disabled={running}>
             <option value="">Choose sample type…</option><option value="single_isolate">Single isolate</option><option value="mixed_or_unknown">Mixed or unknown</option>

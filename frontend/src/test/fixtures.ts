@@ -228,9 +228,10 @@ export const saturatedClassificationFixture: ClassificationResponse = {
 
 /** Wording of the server's `AUTO_THRESHOLD_BASIS` (config/settings.py). */
 const thresholdBasis =
-  'Provisional research thresholds. Set from one real-read coverage titration of one ' +
-  'E. coli O157:H7 Sakai run (DRR198813), one run per coverage level, with the cut-offs ' +
-  'placed between tested levels (5x/8x and 20x/30x). Not validated on other species, read ' +
+  'Provisional research thresholds. Set from real-read coverage titrations of one ' +
+  'E. coli O157:H7 Sakai run (DRR198813): the lower cut-off from three random seeds between ' +
+  '5x and 8x, the upper cut-off placed between the tested levels 20x and 30x (one seed). ' +
+  'Not validated on other species, read ' +
   'chemistries or clinical samples, and not a clinical decision.';
 
 /** `GET .../assembly-decision` for a single isolate at ~15x: Flye in isolate mode. */
@@ -243,8 +244,8 @@ export const autoFlyePreviewFixture: AssemblyPreview = {
   estimated_coverage: 15.2,
   assembler_input_bases: 76_000_000,
   min_read_length: 1000,
-  reason: 'estimated coverage 15.2x is between the provisional 10x and 25x cut-offs',
-  thresholds: { min_assembly_coverage: 10, unicycler_min_coverage: 25 },
+  reason: 'estimated coverage 15.2x is between the provisional 8x and 25x cut-offs',
+  thresholds: { min_assembly_coverage: 8, unicycler_min_coverage: 25 },
   provisional: true,
   threshold_basis: thresholdBasis,
   flye_mode: 'isolate',

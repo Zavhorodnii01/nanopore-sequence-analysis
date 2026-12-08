@@ -131,20 +131,21 @@ FLYE_MIN_OVERLAP_RANGE = (1000, 10000)
 FLYE_ITERATIONS_RANGE = (0, 10)        # Flye's own accepted range for --iterations
 ASSEMBLY_READ_LENGTH_CHOICES = (500, 1000, 2000, 5000)
 # Automatic assembler selection (assembler="auto", see assembly/selector.py).
-# Set from the real-read titration (run_titration.py, Sakai DRR198813, one strain, one run per
-# cell; gene recall vs VFDB/CARD truth): raw reads are best up to ~5x (94% vs Flye 83%), Flye is
-# best from 8x to 20x (98.6% at 12x/20x vs Unicycler 81%/94.5%), and at 30x Unicycler equals
-# Flye (99.0%) and is ~4x faster. The cut-offs are placed between the tested levels (no data
-# at 10x or 25x) and should be re-checked on other strains/read chemistries.
-AUTO_MIN_ASSEMBLY_COVERAGE = 10.0      # below this, align raw reads instead of assembling (tested 8x and 12x)
+# Set from the real-read titration (run_titration.py, Sakai DRR198813, one strain; gene recall
+# vs VFDB/CARD truth): raw reads are best up to ~5x (94% vs Flye 83%), Flye is best from 8x to
+# 20x (98.6% at 12x/20x vs Unicycler 81%/94.5%), and at 30x Unicycler equals Flye (99.0%) and
+# is ~4x faster. The lower cut-off comes from the range 5x-8x repeated with three random seeds,
+# and the upper one is placed between the tested levels (no data at 25x). Both should be
+# re-checked on other strains/read chemistries.
+AUTO_MIN_ASSEMBLY_COVERAGE = 8.0       # below this, align raw reads instead of assembling (Flye above raw reads from 7x in 3 seeds, 8x chosen)
 AUTO_UNICYCLER_MIN_COVERAGE = 25.0     # at or above this Unicycler, between the two Flye (tested 20x vs 30x)
 # Shown with every automatic decision (API, website, report) so the cut-offs are never
 # presented as validated. Keep in step with the comment above.
 AUTO_THRESHOLD_BASIS = (
-    "Provisional research thresholds. Set from one real-read coverage titration of one "
-    "E. coli O157:H7 Sakai run (DRR198813), one run per coverage level, with the cut-offs "
-    "placed between tested levels (8x/12x and 20x/30x). Not validated on other species, read "
-    "chemistries or clinical samples, and not a clinical decision."
+    "Provisional research thresholds. Set from real-read coverage titrations of one "
+    "E. coli O157:H7 Sakai run (DRR198813): the lower cut-off from three random seeds between "
+    "5x and 8x, the upper cut-off placed between the tested levels 20x and 30x (one seed). "
+    "Not validated on other species, read chemistries or clinical samples, and not a clinical decision."
 )
 # Accepted genome size for automatic selection on a single isolate. A plausibility check
 # against typing errors (e.g. 5 bp or 5 Gb), not a biological limit: it spans small

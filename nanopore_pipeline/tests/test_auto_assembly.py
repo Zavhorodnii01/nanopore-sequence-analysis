@@ -160,7 +160,7 @@ class TestAnalyseAuto:
         cfg = observed["config"]
         assert (cfg.assembler, cfg.expected_auto_assembler) == ("auto", "flye")
         assert (cfg.genome_size_bp, cfg.sample_composition) == (GENOME, "single_isolate")
-        assert cfg.require_assembly_success is True and cfg.assembly_fallback is False
+        assert cfg.require_assembly_success is True
         assembly = r.json()["assembly"]
         assert assembly["selected"] == "flye" and assembly["provisional"] is True
         assert "assembly" in observed["stages"]

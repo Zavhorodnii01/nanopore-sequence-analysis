@@ -236,7 +236,7 @@ def _assembly(w: Workflow, request: AssemblyRequest) -> None:
     config = replace(w.context.config, assembler=request.assembler,
                      sample_composition=request.sample_composition,
                      genome_size_bp=request.genome_size_bp,
-                     assembly_fallback=False, require_assembly_success=True)
+                     require_assembly_success=True)
     w.context.config = config
     if request.assembler == 'auto':
         stats = w.context.stats

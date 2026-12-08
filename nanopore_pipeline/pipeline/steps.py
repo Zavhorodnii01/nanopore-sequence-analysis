@@ -154,16 +154,9 @@ class AssemblyStep(PipelineStep):
             )
 
         if assembler == "unicycler":
+            # A failed Unicycler run is recorded as such ("unicycler_failed"). No other
+            # assembler is started in its place, so the report names the tool that failed.
             result, status = self._run_unicycler(cfg, out_dir)
-            # Unicycler is strict about short reads; Flye at a relaxed
-            # min-length is the usual rescue for Nanopore samples.
-            if not result.success and cfg.assembly_fallback and self.flye._check_flye_installed():
-                logger.warning("Unicycler failed — falling back to Flye")
-                result, status = self._run_flye(
-                    cfg, out_dir / "flye_fallback",
-                    assembler=FlyeAssembler(min_read_length=500),
-                    prefix="flye_fallback",
-                )
         else:
             result, status = self._run_flye(cfg, out_dir, flye, prefix="flye")
 

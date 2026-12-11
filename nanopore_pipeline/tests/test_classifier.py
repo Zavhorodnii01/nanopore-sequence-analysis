@@ -221,6 +221,29 @@ class TestComparesamples:
             assert entry["present_in"] == "both"
 
 
+    def test_three_way_comparison_is_positional_and_has_no_fold_change(self, populated_db):
+        """More than two samples: values, gene counts and detection are one entry per
+        sample, in the order given; a pairwise log2 fold change is not defined."""
+        db_url, sample_id = populated_db
+        classifier = PathogenicityClassifier(db_url)
+        classifier.classify_sample(sample_id)
+        comparison = classifier.compare_many([sample_id, sample_id, sample_id])
+        assert [s["id"] for s in comparison["samples"]] == [sample_id] * 3
+        assert comparison["categories"]
+        for entry in comparison["categories"]:
+            assert len(entry["values"]) == 3
+            assert len(entry["gene_counts"]) == 3
+            assert entry["detected_in"] == [True, True, True]
+            assert entry["log2_fold_change"] is None
+            assert entry["present_in"] == "all"
+
+    def test_fewer_than_two_samples_is_refused(self, populated_db):
+        db_url, sample_id = populated_db
+        classifier = PathogenicityClassifier(db_url)
+        with pytest.raises(ValueError, match="At least two"):
+            classifier.compare_many([sample_id])
+
+
 class TestAbundanceComputation:
     """Reads per kb of reference gene per Gb of sample — replaces TPM (F9).
 

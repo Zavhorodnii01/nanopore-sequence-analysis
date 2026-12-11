@@ -280,7 +280,7 @@ export function getHits(
   return request<HitPage>(`/samples/${String(sampleId)}/hits?${query.toString()}`, { signal });
 }
 
-/** `GET /api/compare?sample_ids=1,2` */
+/** `GET /api/compare?sample_ids=1,2,3` (2 to 6 ids) */
 export function compareSamples(
   sampleIds: readonly number[],
   signal?: AbortSignal,

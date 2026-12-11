@@ -236,8 +236,8 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
           <h2 className="panel__title">Sample</h2>
         </div>
         <EmptyState
-          message="No sample selected."
-          hint="Choose a sample from the list, or upload a new FASTA/FASTQ file."
+          message="No sample is open."
+          hint="Open a sample from All samples or from the list on the left, or upload a new FASTA/FASTQ file."
         />
       </section>
     );
@@ -263,9 +263,10 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
               score={classificationData.risk_score}
               size="md"
             />
-          ) : (
-            <RiskBadge level={isPartial ? null : detail?.risk_level ?? null} size="md" />
-          )}
+          ) : detail !== null ? (
+            // No badge until the sample has loaded: "Not analysed" would be a guess.
+            <RiskBadge level={isPartial ? null : detail.risk_level} size="md" />
+          ) : null}
           {!isPartial ? <a
             className="btn btn--small"
             href={reportUrl(sampleId, 'html')}
@@ -281,7 +282,14 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
         {sample.error !== null ? (
           <ErrorNotice title="Could not load sample" message={sample.error} onRetry={sample.reload} />
         ) : null}
-        {sample.loading && detail === null ? <LoadingBlock label="sample metadata" /> : null}
+        {(sample.loading && detail === null) ||
+        (classificationLoader !== null && classification.loading && classificationData === null) ? (
+          <LoadingBlock
+            label="sample"
+            text={detail === null ? 'Loading sample…' : 'Loading virulence and resistance results…'}
+            prominent
+          />
+        ) : null}
 
         {detail !== null ? (
           <>
@@ -339,9 +347,12 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
             ) : null}
 
             <details>
-              <summary className="small">File and provenance</summary>
+              <summary className="small">File details</summary>
+              <p className="muted small" style={{ margin: '6px 0 0' }}>
+                Where the input file is stored, when it was registered, and where the sample came from.
+              </p>
               <dl className="kv" style={{ marginTop: 6 }}>
-                <dt>File</dt>
+                <dt>File path</dt>
                 <dd>{detail.file_path}</dd>
                 <dt>Registered</dt>
                 <dd>{formatTimestamp(detail.created_at)}</dd>

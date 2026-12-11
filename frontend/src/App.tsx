@@ -5,9 +5,11 @@ import { ComparePanel } from './components/ComparePanel';
 import { HealthBanner } from './components/HealthBanner';
 import { SampleDetail } from './components/SampleDetail';
 import { SampleList } from './components/SampleList';
+import { SampleOverview } from './components/SampleOverview';
 import { UploadPanel } from './components/UploadPanel';
 import { EnaImportPanel } from './components/EnaImportPanel';
 import { useAsyncResource } from './hooks/useAsyncResource';
+import { MAX_COMPARE_SAMPLES } from './types/api';
 import type { HealthResponse, Sample, SampleDetailResponse } from './types/api';
 
 const loadHealth = (signal: AbortSignal): Promise<HealthResponse> => getHealth(signal);
@@ -41,8 +43,9 @@ export function App(): ReactElement {
       if (current.includes(sampleId)) {
         return current.filter((id) => id !== sampleId);
       }
-      // Keep at most two; the compare endpoint takes a pair.
-      return [...current, sampleId].slice(-2);
+      // The compare endpoint takes 2 to MAX_COMPARE_SAMPLES ids; the list disables
+      // further checkboxes at the limit, so this guard only covers a stale click.
+      return current.length >= MAX_COMPARE_SAMPLES ? current : [...current, sampleId];
     });
   }, []);
 
@@ -55,6 +58,13 @@ export function App(): ReactElement {
     setPage('sample');
     samples.reload();
   }, [samples]);
+
+  const showOverview = useCallback(() => {
+    setSelectedId(null);
+    setPage('sample');
+  }, []);
+
+  const compareMode = page === 'compare';
 
   return (
     <div className="app">
@@ -82,8 +92,13 @@ export function App(): ReactElement {
       <div className={'app__body' + (sidebarOpen ? '' : ' app__body--sidebar-closed')} id="main">
         {sidebarOpen ? <aside className="column" id="samples-sidebar" aria-label="Samples sidebar">
           <nav className="sidebar-nav" aria-label="Main navigation">
+            <button type="button" className={'btn' + (page === 'sample' && selectedId === null ? ' sidebar-nav__active' : '')} aria-current={page === 'sample' && selectedId === null ? 'page' : undefined} onClick={showOverview}>All samples</button>
             <button type="button" className={'btn' + (page === 'upload' ? ' sidebar-nav__active' : '')} aria-current={page === 'upload' ? 'page' : undefined} onClick={() => setPage('upload')}>+ Upload sample</button>
-            <button type="button" className={'btn' + (page === 'compare' ? ' sidebar-nav__active' : '')} aria-current={page === 'compare' ? 'page' : undefined} onClick={() => setPage('compare')}>Compare samples</button>
+            {compareMode ? (
+              <button type="button" className="btn sidebar-nav__active" aria-current="page" onClick={() => setPage('sample')}>Done comparing</button>
+            ) : (
+              <button type="button" className="btn" onClick={() => setPage('compare')}>Compare samples</button>
+            )}
           </nav>
           <SampleList
             samples={samples.data ?? []}
@@ -92,6 +107,7 @@ export function App(): ReactElement {
             selectedId={selectedId}
             onSelect={selectSample}
             onReload={samples.reload}
+            compareMode={compareMode}
             comparisonIds={comparisonIds}
             onToggleComparison={toggleComparison}
           />
@@ -103,10 +119,24 @@ export function App(): ReactElement {
           {health.error !== null ? <HealthBanner health={health} /> : null}
           {health.error === null ? <HealthBanner health={health} /> : null}
           {page === 'upload' ? <><UploadPanel onUploaded={handleUploaded} /><EnaImportPanel onImported={selectSample} /></> : null}
-          {page === 'sample' ? <SampleDetail sampleId={selectedId} onAnalysisComplete={handleAnalysisComplete} onSelectResult={selectSample} /> : null}
+          {page === 'sample' && selectedId === null ? (
+            <SampleOverview
+              samples={samples.data ?? []}
+              loading={samples.loading}
+              error={samples.error}
+              onSelect={selectSample}
+              onUpload={() => setPage('upload')}
+              onReload={samples.reload}
+            />
+          ) : null}
+          {page === 'sample' && selectedId !== null ? <SampleDetail sampleId={selectedId} onAnalysisComplete={handleAnalysisComplete} onSelectResult={selectSample} /> : null}
           {page === 'compare' ? <ComparePanel sampleIds={comparisonIds} onClear={clearComparison} /> : null}
         </div>
       </div>
+      <footer className="app__footer">
+        Nazarii Zavhorodnii · Master&apos;s thesis, Wrocław University of Science and Technology,
+        2026 · Supervisor: Anna Górska
+      </footer>
     </div>
   );
 }

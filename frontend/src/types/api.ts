@@ -74,7 +74,15 @@ export interface Sample {
   readonly created_at: string;
   /** `null` until the sample has been classified. */
   readonly risk_level: RiskLevel | null;
+  /** `GET /api/samples` only: where the sample came from. */
+  readonly origin?: SampleOrigin;
+  /** `GET /api/samples` only: organism named by an archive record, when known. */
+  readonly organism?: string | null;
 }
+
+/** `upload`: a file uploaded here; `archive`: imported from a public archive;
+ *  `workflow`: the result sample of an analysis workflow. */
+export type SampleOrigin = 'upload' | 'archive' | 'workflow';
 
 /** `provenance` block of `GET /api/samples/{sample_id}` (see docs/DATA_PROVENANCE.md). */
 export interface SampleProvenance {
@@ -347,29 +355,36 @@ export interface CompareSampleRef {
 }
 
 /**
- * One element of `categories` in `GET /api/compare`. `values` is positional and
- * parallel to `samples`. `log2_fold_change` is `null` when either value is 0.
+ * One element of `categories` in `GET /api/compare`. `values`, `gene_counts` and
+ * `detected_in` are positional and parallel to `samples` (2 to 6 of them).
+ * `log2_fold_change` is pairwise: `null` when either value is 0 or when more than two
+ * samples are compared.
  */
 export interface CompareCategory {
   readonly category: string;
-  /** reads/kb/Gb for [sample A, sample B]. Only quantitative when
+  /** reads/kb/Gb per sample. Only quantitative when
    *  `CompareResponse.abundance_comparable` is true. */
   readonly values: readonly number[];
-  /** Distinct genes detected per category for [sample A, sample B]. Always meaningful,
+  /** Distinct genes detected per category per sample. Always meaningful,
    *  including for assembled input, so this is what to plot when abundance is not. */
   readonly gene_counts: readonly number[];
-  readonly log2_fold_change: number | null;
-  /** Which sample(s) the category was detected in. Derived from row presence, not
+  /** Whether the category was detected in each sample. Derived from row presence, not
    *  abundance, so it stays correct when abundance is null or uninterpretable. */
-  readonly present_in: 'both' | 'a_only' | 'b_only';
+  readonly detected_in?: readonly boolean[];
+  readonly log2_fold_change: number | null;
+  /** Two samples: `both`, `a_only` or `b_only`; more than two: `all` or `some`. */
+  readonly present_in: 'both' | 'a_only' | 'b_only' | 'all' | 'some';
 }
 
-/** `GET /api/compare?sample_ids=1,2` */
+/** Server-side limit of `GET /api/compare` (routes.py `MAX_COMPARE_SAMPLES`). */
+export const MAX_COMPARE_SAMPLES = 6;
+
+/** `GET /api/compare?sample_ids=1,2,3` (2 to 6 ids) */
 export interface CompareResponse {
   readonly samples: readonly CompareSampleRef[];
   readonly categories: readonly CompareCategory[];
   /**
-   * True only when BOTH samples are read-level input. `values` are reads/kb/Gb, so a
+   * True only when ALL samples are read-level input. `values` are reads/kb/Gb, so a
    * comparison involving an assembled sample compares a reference-gene-length artefact
    * against a depth measurement (F25). When false, do NOT present fold changes as
    * quantitative — show shared/unique gene presence instead.

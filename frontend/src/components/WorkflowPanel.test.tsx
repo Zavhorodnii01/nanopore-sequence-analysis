@@ -45,6 +45,19 @@ describe('WorkflowPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Run all three steps' }));
     await waitFor(() => expect(api.run).toHaveBeenCalledWith('wf1', expect.objectContaining({ assembler: 'unicycler', run_virulence: true, run_amr: false })));
   });
+  it('shows a progress bar under "Run read statistics" until the statistics arrive (W7)', async () => {
+    const user = userEvent.setup();
+    let finish: (value: unknown) => void = () => {};
+    api.stage.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    render(<WorkflowPanel sampleId={1} onResult={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Run read statistics' }));
+    expect(await screen.findByText('Calculating read statistics…')).toBeInTheDocument();
+    expect(screen.queryByText('Not yet calculated in this workflow.')).not.toBeInTheDocument();
+    api.get.mockResolvedValue(withStats);
+    finish(withStats);
+    expect(await screen.findByText(/4 sequences/)).toBeInTheDocument();
+    expect(screen.queryByText('Calculating read statistics…')).not.toBeInTheDocument();
+  });
   it('defaults the minimum identity to 70 %, the value used in the thesis (BLAST_MIN_IDENTITY)', () => {
     render(<WorkflowPanel sampleId={1} onResult={vi.fn()} />);
     expect(screen.getByLabelText('Minimum identity (%)')).toHaveValue(70);

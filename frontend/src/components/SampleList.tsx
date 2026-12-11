@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { MAX_COMPARE_SAMPLES } from '../types/api';
 import type { Sample } from '../types/api';
 import { formatBases, formatInteger, formatNumber, formatTimestamp } from '../utils/format';
 import { EmptyState } from './EmptyState';
@@ -13,7 +14,12 @@ export interface SampleListProps {
   readonly selectedId: number | null;
   readonly onSelect: (sampleId: number) => void;
   readonly onReload: () => void;
-  /** Sample ids selected for comparison, rendered as checkboxes. */
+  /**
+   * In compare mode each row is a checkbox that adds the sample to the comparison;
+   * otherwise there are no checkboxes and a click opens the sample.
+   */
+  readonly compareMode: boolean;
+  /** Sample ids selected for comparison. */
   readonly comparisonIds: readonly number[];
   readonly onToggleComparison: (sampleId: number) => void;
 }
@@ -29,9 +35,11 @@ export function SampleList({
   selectedId,
   onSelect,
   onReload,
+  compareMode,
   comparisonIds,
   onToggleComparison,
 }: SampleListProps): ReactElement {
+  const atLimit = comparisonIds.length >= MAX_COMPARE_SAMPLES;
   return (
     <section className="panel" aria-labelledby="sample-list-title">
       <div className="panel__header">
@@ -47,6 +55,12 @@ export function SampleList({
       </div>
 
       <div className="panel__body panel__body--flush">
+        {compareMode ? (
+          <p className="compare-mode" role="note">
+            <strong>Compare mode.</strong> Tick 2 to {MAX_COMPARE_SAMPLES} samples to compare
+            them. Selected: {comparisonIds.length}.
+          </p>
+        ) : null}
         {error !== null ? (
           <div style={{ padding: 10 }}>
             <ErrorNotice title="Could not load samples" message={error} onRetry={onReload} />
@@ -69,50 +83,66 @@ export function SampleList({
         {samples.length > 0 ? (
           <ul className="sample-list">
             {samples.map((sample) => {
-              const selected = sample.id === selectedId;
+              const selected = !compareMode && sample.id === selectedId;
               const inComparison = comparisonIds.includes(sample.id);
+              const summary = (
+                <>
+                  <div className="row" style={{ gap: 6, justifyContent: 'space-between' }}>
+                    <span className="sample-list__name">{sample.sample_name}</span>
+                    <RiskBadge level={sample.risk_level} />
+                  </div>
+                  <div className="sample-list__meta">
+                    #{sample.id} · {sample.source_format.toUpperCase()} ·{' '}
+                    {sample.total_reads > 0 ? `${formatInteger(sample.total_reads)} reads · ${formatBases(sample.total_bases)}` : 'Statistics available after analysis'}
+                  </div>
+                  {sample.total_reads > 0 ? <div className="sample-list__meta">
+                    N50 {formatInteger(sample.n50)} · mean{' '}
+                    {formatNumber(sample.mean_read_length, 0)} bp · GC{' '}
+                    {formatNumber(sample.mean_gc_content, 1)}%
+                  </div> : null}
+                  <div className="sample-list__meta muted">
+                    Registered: {formatTimestamp(sample.created_at)}
+                  </div>
+                </>
+              );
               return (
                 <li className="sample-list__item" key={sample.id}>
-                  <div
-                    className={
-                      'sample-list__row' + (selected ? ' sample-list__row--selected' : '')
-                    }
-                  >
-                    <input
-                      type="checkbox"
-                      checked={inComparison}
-                      onChange={() => {
-                        onToggleComparison(sample.id);
-                      }}
-                      aria-label={`Include ${sample.sample_name} in the comparison`}
-                      style={{ marginTop: 3 }}
-                    />
-                    <button
-                      type="button"
-                      className="sample-list__button"
-                      aria-current={selected ? 'true' : undefined}
-                      onClick={() => {
-                        onSelect(sample.id);
-                      }}
+                  {compareMode ? (
+                    <label
+                      className={
+                        'sample-list__row' + (inComparison ? ' sample-list__row--selected' : '')
+                      }
                     >
-                      <div className="row" style={{ gap: 6, justifyContent: 'space-between' }}>
-                        <span className="sample-list__name">{sample.sample_name}</span>
-                        <RiskBadge level={sample.risk_level} />
-                      </div>
-                      <div className="sample-list__meta">
-                        #{sample.id} · {sample.source_format.toUpperCase()} ·{' '}
-                        {sample.total_reads > 0 ? `${formatInteger(sample.total_reads)} reads · ${formatBases(sample.total_bases)}` : 'Statistics available after analysis'}
-                      </div>
-                      {sample.total_reads > 0 ? <div className="sample-list__meta">
-                        N50 {formatInteger(sample.n50)} · mean{' '}
-                        {formatNumber(sample.mean_read_length, 0)} bp · GC{' '}
-                        {formatNumber(sample.mean_gc_content, 1)}%
-                      </div> : null}
-                      <div className="sample-list__meta muted">
-                        Registered: {formatTimestamp(sample.created_at)}
-                      </div>
-                    </button>
-                  </div>
+                      <input
+                        type="checkbox"
+                        checked={inComparison}
+                        disabled={!inComparison && atLimit}
+                        onChange={() => {
+                          onToggleComparison(sample.id);
+                        }}
+                        aria-label={`Include ${sample.sample_name} in the comparison`}
+                        style={{ marginTop: 3 }}
+                      />
+                      <div className="sample-list__button">{summary}</div>
+                    </label>
+                  ) : (
+                    <div
+                      className={
+                        'sample-list__row' + (selected ? ' sample-list__row--selected' : '')
+                      }
+                    >
+                      <button
+                        type="button"
+                        className="sample-list__button"
+                        aria-current={selected ? 'true' : undefined}
+                        onClick={() => {
+                          onSelect(sample.id);
+                        }}
+                      >
+                        {summary}
+                      </button>
+                    </div>
+                  )}
                 </li>
               );
             })}

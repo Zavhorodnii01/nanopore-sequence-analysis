@@ -170,12 +170,14 @@ The interface follows the corrections recorded in
 
 ## Comparison view
 
-`ComparePanel` consumes `GET /api/compare?sample_ids=a,b` and draws two panels:
-grouped horizontal bars of abundance per category for both samples, and a
-diverging log2 fold-change chart about a zero reference line. Categories whose
-`log2_fold_change` is `null` — the contract's signal that one of the two values
-is zero, so the ratio is undefined — are excluded from the fold-change chart and
-shown as `n/a` in the table below it, never as 0.
+`ComparePanel` consumes `GET /api/compare?sample_ids=a,b[,c...]` (2 to 6 samples,
+ticked in the sample list while in compare mode; outside compare mode the list has no
+tick boxes and a click opens the sample). It draws grouped horizontal bars per category,
+one bar per sample, and, for exactly two comparable samples, a diverging log2
+fold-change chart about a zero reference line. Categories whose `log2_fold_change` is
+`null` — the contract's signal that one of the two values is zero, so the ratio is
+undefined — are excluded from the fold-change chart and shown as `n/a` in the table below
+it, never as 0. For more than two samples the last table column is "Detected in k of N".
 
 ## Accessibility and styling
 

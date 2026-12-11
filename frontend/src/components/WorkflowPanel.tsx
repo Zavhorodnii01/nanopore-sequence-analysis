@@ -8,6 +8,7 @@ import { AssemblyDecisionView } from './AssemblyDecisionView';
 import { AssemblySettings } from './AssemblySettings';
 import { DEFAULT_ASSEMBLY_SETTINGS, assemblySettingsBody, genomeSizeError } from '../utils/assemblySettings';
 import { ErrorNotice } from './ErrorNotice';
+import { LoadingBlock } from './LoadingBlock';
 import { formatBases, formatInteger, formatNumber } from '../utils/format';
 import type { LengthBreakdownRow } from '../api/client';
 import { useAsyncResource } from '../hooks/useAsyncResource';
@@ -32,6 +33,9 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
   const [workflowId, setWorkflowId] = useState<string | null>(() => sessionStorage.getItem(storageKey));
   const [pollVersion, setPollVersion] = useState(0);
   const [busy, setBusy] = useState(false);
+  // The action whose request is in flight, so its step can show a progress bar before
+  // the server reports the running stage.
+  const [pending, setPending] = useState<Action | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [assembler, setAssembler] = useState<Assembler>('none');
   const [composition, setComposition] = useState<SampleComposition | ''>('');
@@ -112,10 +116,14 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
     !Number.isFinite(identity) || identity < 0 || identity > 100 || !Number.isFinite(coverage) || coverage < 0 || coverage > 100
       ? 'Identity and coverage must be between 0 and 100%.' : null;
   const running = busy || workflow?.status === 'running';
+  const stageRunning = (stage: 'statistics' | 'assembly' | 'alignment'): boolean =>
+    (workflow?.status === 'running' && workflow.stage === stage) ||
+    (busy && (pending === stage || (pending === 'all' && stage === 'statistics')));
 
   const launch = async (action: Action): Promise<void> => {
     setError(null);
     setBusy(true);
+    setPending(action);
     try {
       let current = workflow;
       if (action === 'statistics' || action === 'all') {
@@ -135,6 +143,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
       setError(describeError(cause));
     } finally {
       setBusy(false);
+      setPending(null);
     }
   };
 
@@ -148,13 +157,14 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
       <h4>1. Read statistics</h4>
       <p className="muted small">Count reads and bases, and measure lengths, N50 and GC content. This does not identify the organism.</p>
       <button type="button" className="btn" disabled={running} onClick={() => { void launch('statistics'); }}>Run read statistics</button>
+      {stageRunning('statistics') ? <LoadingBlock label="read statistics" text="Calculating read statistics…" prominent /> : null}
       {workflow?.statistics ? <div className="workflow__result" role="status">
         <strong>Statistics for this workflow</strong><br />
         {formatInteger(workflow.statistics.total_records)} sequences · {formatBases(workflow.statistics.total_bases)} · mean length {formatNumber(workflow.statistics.mean_length, 0)} bp · N50 {formatInteger(workflow.statistics.n50)} bp · GC {formatNumber(workflow.statistics.mean_gc_content, 1)}%
         {workflow.statistics.median_length !== undefined ? <><br />Median length {formatInteger(workflow.statistics.median_length)} bp · shortest {formatInteger(workflow.statistics.min_length)} bp · longest {formatInteger(workflow.statistics.max_length)} bp</> : null}
         {workflow.statistics.expected_error_rate !== undefined ? <ReadAccuracy errorRate={workflow.statistics.expected_error_rate} format={workflow.statistics.detected_format} /> : null}
         {workflow.statistics.length_breakdown ? <LengthTable rows={workflow.statistics.length_breakdown} totalReads={workflow.statistics.total_records} totalBases={workflow.statistics.total_bases} /> : null}
-      </div> : <p className="muted small">Not yet calculated in this workflow.</p>}
+      </div> : stageRunning('statistics') ? null : <p className="muted small">Not yet calculated in this workflow.</p>}
     </div>
     <div className="workflow__step">
       <h4>2. Assembly</h4>
@@ -192,6 +202,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
         {previewEligible && previewCurrent && preview.data?.decision.selected_tool_available === false ? <p role="alert">The recommended assembler is not available. Choose an installed method or no assembly.</p> : null}
       </div> : null}
       <button type="button" className="btn" disabled={running || !workflow?.statistics || !!workflow.assembly || !!autoError || !!settingsError || previewBlocked || workflow.status === 'failed'} onClick={() => { void launch('assembly'); }}>Run assembly step</button>
+      {stageRunning('assembly') ? <LoadingBlock label="assembly" text="Running the assembly step…" prominent /> : null}
       {!workflow?.statistics ? <p className="muted small">Run statistics first.</p> : null}
       {workflow?.assembly ? <AssemblyDecisionView decision={workflow.assembly} title="Assembly decision and outcome" outcomeLabel="Alignment input" /> : null}
     </div>
@@ -210,6 +221,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
       <label className="field"><span>Minimum gene coverage (%)</span><input type="number" min="0" max="100" value={coverage} disabled={running} onChange={(event) => setCoverage(Number(event.target.value))} /></label></div>
       {alignmentError ? <p role="status" className="small">{alignmentError}</p> : null}
       <button type="button" className="btn" disabled={running || !workflow?.assembly || !!workflow.alignment || !!alignmentError || workflow.status === 'failed'} onClick={() => { void launch('alignment'); }}>Run BLASTN alignment</button>
+      {stageRunning('alignment') ? <LoadingBlock label="alignment" text="Running the BLASTN alignment…" prominent /> : null}
       {!workflow?.assembly ? <p className="muted small">Complete the assembly step first, including choosing no assembly.</p> : null}
       {workflow?.alignment ? <div className="workflow__result"><strong>Alignment completed</strong><br />Searched: {workflow.alignment.searched}. VFDB hits: {workflow.alignment.virulence_hits ?? 'Not searched'}; CARD hits: {workflow.alignment.amr_hits ?? 'Not searched'}.
         {workflow.alignment.notice ? <p>{workflow.alignment.notice}</p> : null}

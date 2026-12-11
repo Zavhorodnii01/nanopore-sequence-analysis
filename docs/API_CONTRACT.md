@@ -33,8 +33,14 @@ Interactive docs are served at `/docs` (Swagger) and `/redoc` once the server ru
 [{"id": 1, "sample_name": "mrsa_nanopore_sra", "file_path": "data/samples/...",
   "source_format": "fastq", "total_reads": 5000, "total_bases": 5771498,
   "mean_read_length": 1154.3, "n50": 1387, "mean_gc_content": 33.1,
-  "created_at": "2026-08-09T12:00:00Z", "risk_level": "High"}]
+  "created_at": "2026-08-09T12:00:00Z", "risk_level": "High",
+  "origin": "archive", "organism": "Staphylococcus aureus"}]
 ```
+`origin` is `upload` (a file uploaded here), `archive` (a public-archive import) or
+`workflow` (the result sample of an analysis workflow). `organism` comes from the archive
+record, or from the source sample of a workflow result, and is `null` when not recorded.
+These two fields are in the list only, for the sample overview; `GET /api/samples/{id}`
+carries the full `provenance` instead.
 
 ### `GET /api/samples/{sample_id}`
 As above plus `{"hit_counts": {"virulence": 412, "amr": 37}, "provenance": {...}}`.
@@ -240,17 +246,20 @@ Paginated alignment hits:
 `query_id, reference_id, gene_name, identity, gene_coverage, query_coverage,
 alignment_length, evalue, bitscore, category`.
 
-### `GET /api/compare?sample_ids=1,2`
+### `GET /api/compare?sample_ids=1,2[,3...]`
+Takes 2 to 6 distinct sample ids (`400` otherwise). Per-sample arrays are positional and
+parallel to `samples`, in the order the ids were given. The example shows two samples.
 ```json
 {"samples": [{"id": 1, "name": "mrsa_f18_fixed", "input_kind": "assembly"},
              {"id": 5, "name": "test3_real_sra", "input_kind": "reads"}],
  "categories": [{"category": "Adherence",
                  "values": [1402.304, 814.3358],
                  "gene_counts": [9, 31],
+                 "detected_in": [true, true],
                  "present_in": "both",
                  "log2_fold_change": 0.784}],
  "abundance_comparable": false,
- "caveat": "One or both samples are not read-level input, so these values are not a
+ "caveat": "At least one sample is not read-level input, so these values are not a
             quantitative comparison: ..."}
 ```
 
@@ -258,9 +267,10 @@ alignment_length, evalue, bitscore, category`.
 |---|---|
 | `values` | `reads_per_kb_per_gb` per sample, positionally matched to `samples`. |
 | `gene_counts` | Distinct determinants detected per sample. Not depth-normalised, so it stays meaningful for assembled input. |
-| `present_in` | `"both"`, `"a_only"` or `"b_only"`. Derived from row existence, **not** from an abundance value, so it remains correct when `values` are 0 or uninterpretable. |
-| `log2_fold_change` | `log2(values[0] / values[1])`: positive means the **first** sample in `samples` is higher. `null` when either value is 0. |
-| `abundance_comparable` | `true` only when **both** samples are read-level. |
+| `detected_in` | Whether the category was detected in each sample. Derived from row existence, **not** from an abundance value, so it remains correct when `values` are 0 or uninterpretable. |
+| `present_in` | Two samples: `"both"`, `"a_only"` or `"b_only"`. More than two: `"all"` or `"some"`. Derived like `detected_in`. |
+| `log2_fold_change` | Two samples only: `log2(values[0] / values[1])`: positive means the **first** sample in `samples` is higher. `null` when either value is 0, and always `null` for more than two samples (a fold change is pairwise). |
+| `abundance_comparable` | `true` only when **all** samples are read-level. |
 | `caveat` | Present only when `abundance_comparable` is `false`. |
 
 **Client obligation.** When `abundance_comparable` is `false`, `values` and

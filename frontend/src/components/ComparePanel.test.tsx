@@ -132,6 +132,49 @@ describe('ComparePanel', () => {
     });
   });
 
+  describe('when three samples are compared (W5)', () => {
+    const three = {
+      samples: [
+        { id: 1, name: 'mrsa_nanopore_sra', input_kind: 'reads' },
+        { id: 2, name: 'metagenomic_nanopore_sra', input_kind: 'reads' },
+        { id: 3, name: 'mrsa_reference_assembly', input_kind: 'assembly' },
+      ],
+      categories: [
+        { category: 'Adherence', values: [10, 0, 99], gene_counts: [4, 0, 7],
+          detected_in: [true, false, true], log2_fold_change: null, present_in: 'some' },
+      ],
+      abundance_comparable: false,
+      caveat: 'At least one sample is not read-level input, so these values are not a quantitative comparison.',
+    };
+
+    it('requests all three ids and shows one column per sample', async () => {
+      mockCompareSamples.mockResolvedValue(three);
+      render(<ComparePanel sampleIds={[1, 2, 3]} onClear={vi.fn()} />);
+      await waitFor(() => expect(mockCompareSamples).toHaveBeenCalledWith([1, 2, 3], expect.anything()));
+      const row = (await screen.findByRole('rowheader', { name: 'Adherence' })).closest('tr');
+      const cells = Array.from(row?.querySelectorAll('td') ?? []).map((c) => c.textContent);
+      expect(cells).toEqual(['4', '0', '7', '2 of 3']);
+      expect(screen.getAllByRole('columnheader').map((c) => c.textContent)).toEqual([
+        'Category', 'mrsa_nanopore_sra', 'metagenomic_nanopore_sra', 'mrsa_reference_assembly', 'Detected in',
+      ]);
+    });
+
+    it('names the assembled sample in a short caption and shows no fold change (W8)', async () => {
+      mockCompareSamples.mockResolvedValue(three);
+      render(<ComparePanel sampleIds={[1, 2, 3]} onClear={vi.fn()} />);
+      expect(await screen.findByText(
+        'Gene counts per category. Abundance is not compared because mrsa_reference_assembly is assembled sequence, not reads.',
+      )).toBeInTheDocument();
+      expect(screen.queryByText(/log2 fold change/i)).not.toBeInTheDocument();
+    });
+
+    it('asks for at least two samples when fewer are selected', () => {
+      render(<ComparePanel sampleIds={[1]} onClear={vi.fn()} />);
+      expect(screen.getByText('Select 2 to 6 samples to compare.')).toBeInTheDocument();
+      expect(mockCompareSamples).not.toHaveBeenCalled();
+    });
+  });
+
   describe('degradation when the backend omits the field', () => {
     it('assumes NOT comparable when abundance_comparable is absent', async () => {
       // An older backend must degrade to the cautious presentation: presenting an

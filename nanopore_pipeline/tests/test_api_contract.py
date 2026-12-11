@@ -162,11 +162,23 @@ class TestHits:
 
 
 class TestCompare:
-    def test_compare_requires_exactly_two_ids(self, client):
+    def test_compare_requires_at_least_two_ids(self, client):
         a = client.sample_ids[0]
         r = client.get(f"/api/compare?sample_ids={a}")
         assert r.status_code == 400
-        assert "Exactly two" in r.json()["detail"]
+        assert "Between 2 and 6" in r.json()["detail"]
+
+    def test_compare_refuses_more_than_six_ids(self, client):
+        ids = ",".join(str(i) for i in range(1, 8))
+        r = client.get(f"/api/compare?sample_ids={ids}")
+        assert r.status_code == 400
+        assert "Between 2 and 6" in r.json()["detail"]
+
+    def test_compare_refuses_a_repeated_id(self, client):
+        a, b = client.sample_ids
+        r = client.get(f"/api/compare?sample_ids={a},{b},{a}")
+        assert r.status_code == 400
+        assert "only once" in r.json()["detail"]
 
     def test_non_integer_ids_are_rejected(self, client):
         assert client.get("/api/compare?sample_ids=a,b").status_code == 400
@@ -335,6 +347,117 @@ class TestCompareAbundanceComparability:
         assert adherence["values"][0] == 0.0
         assert adherence["gene_counts"][0] == 3
         assert adherence["present_in"] == "both"
+
+class TestSampleListAnnotation:
+    """The sample overview groups samples by date and labels where each came from."""
+
+    def test_uploaded_sample_has_upload_origin_and_no_organism(self, client):
+        items = client.get("/api/samples").json()
+        assert {i["origin"] for i in items} == {"upload"}
+        assert all(i["organism"] is None for i in items)
+
+    def test_archive_sample_and_its_workflow_result_report_the_organism(self, client):
+        from nanopore_pipeline.api import endpoints
+        a, _ = client.sample_ids
+        session = endpoints._database.session()
+        try:
+            src = session.get(Sample, a)
+            src.provenance = {"database": "ENA", "accession": "ERR1",
+                              "organism": "Staphylococcus aureus"}
+            session.add(Sample(sample_name="result_of_a", file_path="/x.fasta",
+                               source_format="fasta", total_reads=1, total_bases=1,
+                               provenance={"staged_workflow": {
+                                   "status": "complete", "source_sample_id": a,
+                                   "run_virulence": True, "run_amr": True,
+                                   "searched": "reads"}}))
+            session.commit()
+        finally:
+            session.close()
+        items = {i["sample_name"]: i for i in client.get("/api/samples").json()}
+        assert items["sample_a"]["origin"] == "archive"
+        assert items["sample_a"]["organism"] == "Staphylococcus aureus"
+        assert items["result_of_a"]["origin"] == "workflow"
+        assert items["result_of_a"]["organism"] == "Staphylococcus aureus"
+        assert items["sample_b"]["origin"] == "upload"
+
+    def test_a_list_of_organisms_is_joined(self, client):
+        """A sample built from several archive records stores the organisms as a list."""
+        from nanopore_pipeline.api import endpoints
+        a, _ = client.sample_ids
+        session = endpoints._database.session()
+        try:
+            session.get(Sample, a).provenance = {
+                "database": "ENA", "accession": ["ERR1", "ERR2"],
+                "organism": ["Staphylococcus aureus", "Escherichia coli"]}
+            session.commit()
+        finally:
+            session.close()
+        items = {i["sample_name"]: i for i in client.get("/api/samples").json()}
+        assert items["sample_a"]["organism"] == "Staphylococcus aureus; Escherichia coli"
+
+
+class TestCompareMoreThanTwo:
+    """`/api/compare` accepts 2 to 6 samples. The two-sample response keeps its pairwise
+    fields (log2 fold change, both/a_only/b_only) unchanged."""
+
+    def _classified_sample(self, client, name, total_reads, mean_len, n50, category, genes):
+        from nanopore_pipeline.api import endpoints
+        session = endpoints._database.session()
+        try:
+            row = session.query(Sample).filter(Sample.sample_name == name).one_or_none()
+            if row is None:
+                row = Sample(sample_name=name, file_path="/nonexistent.fasta",
+                             source_format="fasta", total_bases=1)
+                session.add(row)
+                session.flush()
+            row.total_reads = total_reads
+            row.mean_read_length = mean_len
+            row.n50 = n50
+            session.query(ClassificationResult).filter_by(sample_id=row.id).delete()
+            session.add(ClassificationResult(
+                sample_id=row.id, category=category, gene_count=genes, total_hits=genes,
+                risk_level="Low", reads_per_kb_per_gb=10.0 * genes,
+            ))
+            session.commit()
+            return row.id
+        finally:
+            session.close()
+
+    def test_three_samples_are_compared_positionally(self, client):
+        a = self._classified_sample(client, "sample_a", 20_000, 8_000.0, 11_000, "Adherence", 2)
+        b = self._classified_sample(client, "sample_b", 16_685, 10_059.0, 14_359, "Adherence", 4)
+        c = self._classified_sample(client, "sample_c", 18_000, 9_000.0, 12_000, "Exotoxin", 1)
+        response = client.get(f"/api/compare?sample_ids={c},{a},{b}")
+        assert response.status_code == 200, response.json()
+        body = response.json()
+        assert [s["id"] for s in body["samples"]] == [c, a, b]
+        assert body["abundance_comparable"] is True
+        cats = {entry["category"]: entry for entry in body["categories"]}
+        assert cats["Adherence"]["gene_counts"] == [0, 2, 4]
+        assert cats["Adherence"]["detected_in"] == [False, True, True]
+        assert cats["Adherence"]["present_in"] == "some"
+        assert cats["Exotoxin"]["gene_counts"] == [1, 0, 0]
+        for entry in body["categories"]:
+            assert len(entry["values"]) == 3
+            assert entry["log2_fold_change"] is None
+
+    def test_one_assembly_among_three_makes_abundance_not_comparable(self, client):
+        a = self._classified_sample(client, "sample_a", 1, 2_902_619.0, 2_902_619, "Adherence", 2)
+        b = self._classified_sample(client, "sample_b", 16_685, 10_059.0, 14_359, "Adherence", 4)
+        c = self._classified_sample(client, "sample_c", 18_000, 9_000.0, 12_000, "Adherence", 1)
+        body = client.get(f"/api/compare?sample_ids={a},{b},{c}").json()
+        assert body["abundance_comparable"] is False
+        assert "not a quantitative comparison" in body["caveat"]
+
+    def test_two_sample_response_keeps_its_pairwise_fields(self, client):
+        a = self._classified_sample(client, "sample_a", 20_000, 8_000.0, 11_000, "Adherence", 2)
+        b = self._classified_sample(client, "sample_b", 16_685, 10_059.0, 14_359, "Adherence", 4)
+        body = client.get(f"/api/compare?sample_ids={a},{b}").json()
+        (entry,) = body["categories"]
+        assert entry["present_in"] == "both"
+        assert entry["detected_in"] == [True, True]
+        assert entry["log2_fold_change"] == pytest.approx(-1.0)  # log2(20 / 40)
+
 
 class TestTypeScriptMirrorInSync:
     """`frontend/src/types/api.ts` is hand-written (F28/F38). Nothing but a test

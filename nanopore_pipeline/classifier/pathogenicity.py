@@ -447,14 +447,26 @@ class PathogenicityClassifier:
     # ── Comparison ───────────────────────────────────────────────────────────
 
     def compare_samples(self, sample_id_a: int, sample_id_b: int) -> dict:
-        """Compare two samples category by category.
+        """Compare two samples category by category (see :meth:`compare_many`)."""
+        return self.compare_many([sample_id_a, sample_id_b])
 
-        Fold change is computed on ``reads_per_kb_per_gb``, which is normalised
-        once per sample and therefore comparable between samples. It is reported
-        as log2 and is ``None`` when either side is zero, rather than being
-        silently replaced by a sentinel value.
+    def compare_many(self, sample_ids: list[int]) -> dict:
+        """Compare two or more samples category by category.
+
+        ``values`` (reads_per_kb_per_gb), ``gene_counts`` and ``detected_in`` are
+        positional and parallel to ``sample_ids``. Fold change is computed on
+        ``reads_per_kb_per_gb``, which is normalised once per sample and therefore
+        comparable between samples. It is a pairwise quantity, so it is reported
+        (as log2) only when exactly two samples are compared, and is ``None`` when
+        either side is zero, rather than being silently replaced by a sentinel value.
+        ``present_in`` keeps its pairwise wording (both / a_only / b_only) for two
+        samples; for more it is ``all`` or ``some``.
         """
         import math
+
+        ids = list(sample_ids)
+        if len(ids) < 2:
+            raise ValueError("At least two sample ids are required for a comparison.")
 
         session = self._session()
         try:
@@ -462,7 +474,7 @@ class PathogenicityClassifier:
                 rows = session.query(ClassificationResult).filter_by(sample_id=sid).all()
                 return {r.category: r for r in rows}
 
-            a, b = profile_map(sample_id_a), profile_map(sample_id_b)
+            profiles = [profile_map(sid) for sid in ids]
 
             # An unclassified sample and a genuinely negative sample both produce an
             # empty profile map, but they mean different things: one has not been
@@ -472,7 +484,7 @@ class PathogenicityClassifier:
             # it processes (including negatives), so absence of rows means the sample
             # was never classified.
             unclassified = [
-                sid for sid, rows in ((sample_id_a, a), (sample_id_b, b))
+                sid for sid, rows in zip(ids, profiles)
                 if not rows and not session.query(ClassificationResult)
                                         .filter_by(sample_id=sid).first()
             ]
@@ -481,44 +493,48 @@ class PathogenicityClassifier:
                     f"Cannot compare: sample(s) {unclassified} have no classification "
                     f"results. Run classify_sample() on them first."
                 )
+            pairwise = len(ids) == 2
             categories = []
-            for cat in sorted(set(a) | set(b)):
+            for cat in sorted(set().union(*profiles)):
                 # reads_per_kb_per_gb is a nullable column: a row written before
                 # abundance was computed, or by a caller that did not compute it, holds
                 # NULL. NULL means "not measured", which is not the same as zero, so it
                 # is kept out of the arithmetic rather than coerced to 0.0.
-                raw_a = a[cat].reads_per_kb_per_gb if cat in a else None
-                raw_b = b[cat].reads_per_kb_per_gb if cat in b else None
-                va = raw_a if raw_a is not None else 0.0
-                vb = raw_b if raw_b is not None else 0.0
+                raws = [p[cat].reads_per_kb_per_gb if cat in p else None for p in profiles]
+                values = [round(r if r is not None else 0.0, 4) for r in raws]
 
-                # A fold change requires two measured, non-zero values.
-                if raw_a and raw_b and raw_a > 0 and raw_b > 0:
-                    log2fc = math.log2(raw_a / raw_b)
-                else:
-                    log2fc = None
+                # A fold change requires exactly two measured, non-zero values.
+                log2fc = None
+                if pairwise:
+                    raw_a, raw_b = raws
+                    if raw_a and raw_b and raw_a > 0 and raw_b > 0:
+                        log2fc = math.log2(raw_a / raw_b)
 
                 # Presence is a detection question, so it is answered by whether the
                 # category has a row at all — not by abundance, which may be NULL for an
                 # unmeasured row and is not interpretable for assembled input (F25).
-                in_a, in_b = cat in a, cat in b
+                detected = [cat in p for p in profiles]
+                if pairwise:
+                    in_a, in_b = detected
+                    present_in = ("both" if in_a and in_b
+                                  else "a_only" if in_a else "b_only")
+                else:
+                    present_in = "all" if all(detected) else "some"
                 categories.append({
                     "category": cat,
-                    "values": [round(va, 4), round(vb, 4)],
-                    "gene_counts": [a[cat].gene_count if in_a else 0,
-                                    b[cat].gene_count if in_b else 0],
+                    "values": values,
+                    "gene_counts": [p[cat].gene_count if cat in p else 0 for p in profiles],
+                    "detected_in": detected,
                     "log2_fold_change": round(log2fc, 3) if log2fc is not None else None,
-                    "present_in": ("both" if in_a and in_b
-                                   else "a_only" if in_a else "b_only"),
+                    "present_in": present_in,
                 })
 
-            samples = [
-                {"id": sid, "name": (session.get(Sample, sid).sample_name
-                                     if session.get(Sample, sid) else str(sid))}
-                for sid in (sample_id_a, sample_id_b)
-            ]
-            logger.info("Compared samples %d vs %d across %d categories",
-                        sample_id_a, sample_id_b, len(categories))
+            samples = []
+            for sid in ids:
+                row = session.get(Sample, sid)
+                samples.append({"id": sid, "name": row.sample_name if row else str(sid)})
+            logger.info("Compared samples %s across %d categories",
+                        ", ".join(str(i) for i in ids), len(categories))
             return {"samples": samples, "categories": categories}
         finally:
             session.close()

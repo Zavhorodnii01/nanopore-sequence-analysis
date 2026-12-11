@@ -53,6 +53,26 @@ describe('SampleDetail', () => {
     mockGetJob.mockResolvedValue(jobFixture);
   });
 
+  it('shows a full-width progress bar while the sample loads (W2)', async () => {
+    let finish: (value: unknown) => void = () => {};
+    mockGetSample.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
+    const bar = screen.getByText('Loading sample…').closest('.loading');
+    expect(bar).toHaveClass('loading--prominent');
+    expect(screen.queryByText(/Not analysed/i)).not.toBeInTheDocument();
+    finish(sampleDetailFixture);
+    expect(await screen.findByRole('heading', { name: sampleDetailFixture.sample_name })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Loading sample…')).not.toBeInTheDocument());
+  });
+
+  it('labels the file block "File details" and explains it (W3)', async () => {
+    const user = userEvent.setup();
+    render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
+    await user.click(await screen.findByText('File details'));
+    expect(screen.getByText(/Where the input file is stored/)).toBeInTheDocument();
+    expect(screen.getByText('File path')).toBeInTheDocument();
+  });
+
   it('does not classify an uploaded sample before it has been analysed', async () => {
     mockGetSample.mockResolvedValue({ ...sampleDetailFixture, total_reads: 0, total_bases: 0, risk_level: null });
     render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
@@ -80,7 +100,7 @@ describe('SampleDetail', () => {
         min_identity: null, min_coverage: 75, effective_min_identity: 70, effective_min_coverage: 75 } } });
     const user = userEvent.setup();
     render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
-    await user.click(await screen.findByText('File and provenance'));
+    await user.click(await screen.findByText('File details'));
     expect(screen.getByText('#3')).toBeInTheDocument();
     expect(screen.getByText('flye')).toBeInTheDocument();
     expect(screen.getByText('70% (default at run time)')).toBeInTheDocument();

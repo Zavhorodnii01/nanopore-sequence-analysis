@@ -81,6 +81,13 @@ class SampleSummaryOut(BaseModel):
     risk_level: Optional[str] = None
 
 
+class SampleListItemOut(SampleSummaryOut):
+    # Annotation for the sample overview: where the sample came from, and the organism
+    # when an archive record names it (a workflow result inherits it from its source).
+    origin: Literal["upload", "archive", "workflow"] = "upload"
+    organism: Optional[str] = None
+
+
 class AssemblyThresholdsOut(BaseModel):
     min_assembly_coverage: float
     unicycler_min_coverage: float
@@ -469,23 +476,48 @@ def health() -> HealthOut:
     )
 
 
-@router.get("/samples", response_model=list[SampleSummaryOut])
-def list_samples() -> list[SampleSummaryOut]:
+def _organism_text(value: Any) -> Optional[str]:
+    """Provenance stores one organism, or a list for a sample built from several."""
+    if isinstance(value, (list, tuple)):
+        names = [str(v) for v in value if v]
+        return "; ".join(names) or None
+    return str(value) if value else None
+
+
+def _origin_and_organism(sample: Sample, by_id: dict[int, Sample]) -> tuple[str, Optional[str]]:
+    provenance = sample.provenance or {}
+    staged = provenance.get('staged_workflow')
+    if staged:
+        source = by_id.get(staged.get('source_sample_id'))
+        organism = ((source.provenance or {}).get('organism')
+                    if source is not None else None)
+        return "workflow", _organism_text(organism)
+    if provenance.get('database'):
+        return "archive", _organism_text(provenance.get('organism'))
+    return "upload", None
+
+
+@router.get("/samples", response_model=list[SampleListItemOut])
+def list_samples() -> list[SampleListItemOut]:
     session = _session()
     try:
         rows = session.query(Sample).order_by(Sample.id).all()
-        return [
-            SampleSummaryOut(
+        by_id = {s.id: s for s in rows}
+        items = []
+        for s in rows:
+            staged = (s.provenance or {}).get('staged_workflow')
+            if staged and staged.get('status') != 'complete':
+                continue
+            origin, organism = _origin_and_organism(s, by_id)
+            items.append(SampleListItemOut(
                 id=s.id, sample_name=s.sample_name, file_path=s.file_path,
                 source_format=s.source_format, total_reads=s.total_reads,
                 total_bases=s.total_bases, mean_read_length=s.mean_read_length,
                 n50=s.n50, mean_gc_content=s.mean_gc_content,
                 created_at=_iso(s.created_at), risk_level=_risk_level_for(s.id),
-            )
-            for s in rows
-            if not (s.provenance or {}).get('staged_workflow')
-            or s.provenance['staged_workflow'].get('status') == 'complete'
-        ]
+                origin=origin, organism=organism,
+            ))
+        return items
     finally:
         session.close()
 
@@ -930,6 +962,10 @@ def get_hits(
         session.close()
 
 
+# More series than this make the grouped chart unreadable; the limit is shown in the UI.
+MAX_COMPARE_SAMPLES = 6
+
+
 @router.get("/compare")
 def compare(sample_ids: str = Query(..., description="Comma-separated sample ids")) -> dict:
     try:
@@ -938,13 +974,15 @@ def compare(sample_ids: str = Query(..., description="Comma-separated sample ids
         raise HTTPException(
             status_code=400, detail=f"sample_ids must be comma-separated integers: {exc}"
         ) from exc
-    if len(ids) != 2:
-        # The contract's shape generalises, but the implemented comparison is pairwise;
-        # refusing is honest, whereas silently comparing the first two is not.
+    if len(ids) < 2 or len(ids) > MAX_COMPARE_SAMPLES:
+        # Refusing is honest, whereas silently comparing a subset is not.
         raise HTTPException(
             status_code=400,
-            detail=f"Exactly two sample ids are required; received {len(ids)}",
+            detail=(f"Between 2 and {MAX_COMPARE_SAMPLES} sample ids are required; "
+                    f"received {len(ids)}"),
         )
+    if len(set(ids)) != len(ids):
+        raise HTTPException(status_code=400, detail="Each sample id may appear only once")
 
     from nanopore_pipeline.utils.input_kind import classify_input
 
@@ -952,7 +990,7 @@ def compare(sample_ids: str = Query(..., description="Comma-separated sample ids
     try:
         rows = [_sample_or_404(session, i) for i in ids]
         # The comparison is expressed in reads_per_kb_per_gb, so it is only quantitative
-        # when BOTH samples are read-level. Comparing an assembly against reads compares
+        # when ALL samples are read-level. Comparing an assembly against reads compares
         # a gene-length artefact against a depth measurement (F25); the client is told so
         # rather than being left to present a fold change that means nothing.
         samples = []
@@ -968,7 +1006,7 @@ def compare(sample_ids: str = Query(..., description="Comma-separated sample ids
 
     from nanopore_pipeline.api.endpoints import _get_classifier
     try:
-        result = _get_classifier().compare_samples(ids[0], ids[1])
+        result = _get_classifier().compare_many(ids)
     except ValueError as exc:
         # Raised when a sample was never classified — see F17.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -982,7 +1020,7 @@ def compare(sample_ids: str = Query(..., description="Comma-separated sample ids
     }
     if not comparable:
         payload["caveat"] = (
-            "One or both samples are not read-level input, so these values are not a "
+            "At least one sample is not read-level input, so these values are not a "
             "quantitative comparison: an assembly aligns once per reference gene "
             "irrespective of copy number, making reads/kb/Gb a function of reference "
             "gene length. Treat the result as shared/unique gene presence only."

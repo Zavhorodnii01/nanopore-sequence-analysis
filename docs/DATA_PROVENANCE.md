@@ -77,14 +77,68 @@ Oxford Nanopore **MinION**, study `PRJDB9013`, "Benchmarks of de novo
 assemblers for bacterial genomes", 830,371 reads in the full run).
 
 Both source runs are real ONT data. The **mixture is synthetic** — constructed
-locally by concatenating subsets of two single-isolate runs. It is a
+locally from subsets of two single-isolate runs. It is a
 two-organism control, **not a clinical metagenome**, and must not be described
 as one: it has no environmental or host background, no abundance skew, and no
 uncultured taxa.
 
+The composition was verified on 2026-12-12 from the read identifiers. It is
+exactly the first 2,500 spots of `ERR16664341` and the first 2,500 spots of
+`DRR198813`, both contiguous ranges from spot 1 to spot 2,500. All 2,500 of its
+`ERR16664341` reads also occur in `mrsa_nanopore_sra.fasta` (T5), so the two
+datasets share one source subset. The two sources are randomly interleaved and
+were not concatenated in blocks, because the first twelve records alternate
+between the two runs. No shuffle seed was ever recorded, so the read set is
+reproducible but the byte order is not.
+
 ### `mislabelled.fasta` — test fixture
 Small hand-made file with FASTQ content under a `.fasta` extension, used by the
 format-detection tests (F1). Not a biological sample.
+
+## Regenerating these inputs
+
+Until now the repository shipped no executable way to rebuild any input.
+`scripts/regenerate_inputs.py` was added to carry the recipe, the accessions,
+the seeds and the checksum for all six, and it offers `--list`, `--verify` and
+`--build`. The read files are 126 to 322 MB and cannot be stored in git, because
+GitHub refuses files over 100 MB. Reproducibility here therefore means a recipe
+plus a checksum rather than the bytes.
+
+The simulated inputs were verified on 2026-12-12 by re-running Badread 0.4.2.
+The two simulated sets used **different error models**, `nanopore2023` for T2
+and `nanopore2018` for T3.
+
+- **T2** (`ecoli_O157H7_simulated.fasta`): `badread simulate --quantity 12x --length 8000,6000 --error_model nanopore2023 --identity 85,95 --seed 42`.
+  The archived file is a **byte-exact prefix** of that stream, identical across
+  all 132,112,050 of its bytes and differing only in that it lacks a final
+  newline. The original script requested 50-fold coverage but the archived file
+  holds 65,503,270 bp, which is 11.7-fold over the 5,594,605 bp reference, so
+  that run was cut short rather than completed. To reproduce it exactly, run
+  the command, keep the first 8,201 records and drop the trailing newline.
+- **T3** (`ecoli_O157H7_real_sra.fasta`): `badread simulate --quantity 30x --length 10000,8000 --error_model nanopore2018 --identity 83,95 --seed 99`.
+  Re-running it produced output that was **byte-identical** to the archived
+  file, with 16,685 records and 337,931,102 bytes.
+
+**T5** is the first 5,000 spots of `ERR16664341`, proven from read identifiers
+spanning spots 1 to 5,000, so it is not a random draw. The composition of **T6**
+is described in the section above.
+
+Checksums measured on 2026-12-12. These are the archived files the thesis
+describes, and every record and base count matches the thesis input table.
+
+| Key | File | sha256 | Records | Bases |
+|---|---|---|---|---|
+| T1 | `ecoli_O157H7_reference.fasta` | `a51e2c3f6d96c7c87991012e7006ba606c2d5a155ac0e47a6ea69cf0eda8d6ba` | 3 | 5,594,605 |
+| T2 | `ecoli_O157H7_simulated.fasta` | `e8b5a83fe9b73ea4154fbb32205d30cfb1958a2b3bc218726068a98ca4b9da04` | 8,201 | 65,503,270 |
+| T3 | `ecoli_O157H7_real_sra.fasta` | `d0f150fd415947529cdf9c1196efb84ea81b691fef56557c425e6229888273f8` | 16,685 | 167,838,906 |
+| T4 | `mrsa_reference.fasta` | `abc19abf4b13562908d32803603591a03287e0c49dbb5aefb36606b300d793b4` | 1 | 2,902,619 |
+| T4 | `mrsa_reference.gff` | `f7cc60513ed395c36ddf55abc74be5b60cf433e45860332d50276ecd3352fd57` | — | 1,723,456 bytes |
+| T5 | `mrsa_nanopore_sra.fasta` | `ac1c10f08da152a010f845f5b21cf35afdf694a59d4ec1ea4b3bbad1d6c69ae1` | 5,000 | 5,771,498 |
+| T6 | `metagenomic_nanopore_sra.fasta` | `78430ad4b3254b1947b10619ed370eede1dfe1cac159d8dead9372525e310dd9` | 5,000 | 26,031,145 |
+
+One limitation remains. `run_assembler_comparison.py` and `run_gene_recovery.py`
+reference `ecoli_O157H7_real_sra.fasta`, which this repository does not contain,
+so those scripts require `--build T3` or an equivalent fetch before they can run.
 
 ## Where this is recorded in the database
 

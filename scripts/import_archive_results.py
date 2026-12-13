@@ -28,14 +28,14 @@ the stable accession. Unresolved hits are counted and reported.
 
 Usage
 -----
-Seed the reference tables first, then import every known archive run::
+Seed the reference tables first, then import the thesis datasets (``--all`` adds every experiment run)::
 
     python -m nanopore_pipeline.db.seed_references --reset
-    python scripts/import_archive_results.py --all
+    python scripts/import_archive_results.py --thesis
 
 Preview without writing::
 
-    python scripts/import_archive_results.py --all --dry-run
+    python scripts/import_archive_results.py --thesis --dry-run
 
 Import a single archive database by hand::
 
@@ -112,6 +112,7 @@ class ArchiveRun:
     include: list[str] = field(default_factory=list)   # empty -> all
     exclude: list[str] = field(default_factory=list)
     note: str = ""
+    rename: dict[str, str] = field(default_factory=dict)  # source -> target name
 
 
 # The archived runs worth loading, in the order they are imported.
@@ -142,6 +143,17 @@ ARCHIVE_RUNS: list[ArchiveRun] = [
               "HTML reports and assembly-decision files in data/results/ "
               "resolve. Numbers are the 6 Dec 2026 local re-run, not the "
               "30 Oct 2026 Kaggle run cited by the thesis tables."),
+    ),
+    ArchiveRun(
+        key="thesis-t7",
+        db=Path("data/phase2/2026-10-30/remote/results/data/titration_phase2/"
+                "sakai_real/titration_ws11.db"),
+        run_label="Kaggle phase-2 coverage titration, 30x Unicycler cell (4 cores)",
+        run_date="2026-10-31",
+        include=["ti_sakai_real_30_unicycler"],
+        rename={"ti_sakai_real_30_unicycler": "test7_real_sakai_30x"},
+        note=("Thesis dataset T7. Its stored per-category counts equal those of "
+              "the test7_real_sakai_30x classification report."),
     ),
     ArchiveRun(
         key="titr-kaggle-sakai",
@@ -288,6 +300,12 @@ def resolve_reference(hit: sqlite3.Row, index: dict) -> tuple[int | None, int | 
     return None, found
 
 
+# The datasets the thesis reports as samples. The other runs are experiment
+# cells (coverage steps, assembler variants, truth references), not samples.
+# T8 is absent: its outputs survive only as classification JSON, without hits.
+THESIS_RUNS = ("baseline", "thesis-t7")
+
+
 def provenance_with_import(raw: str | None, run: ArchiveRun,
                            original_name: str, db_path: Path) -> dict:
     """Keep the archive's own provenance and record where this copy came from.
@@ -344,7 +362,7 @@ def import_run(run: ArchiveRun, session, index: dict, *,
                 report["skipped"].append((original_name, "excluded as duplicate"))
                 continue
 
-            target_name = f"{run.prefix}{original_name}"
+            target_name = run.rename.get(original_name, f"{run.prefix}{original_name}")
             if "/" in target_name:
                 report["skipped"].append((original_name, "name contains '/'"))
                 continue
@@ -492,8 +510,10 @@ def annotate_unresolved(session) -> list[tuple[str, int, int]]:
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--thesis", action="store_true",
+                    help="import only the thesis datasets (T1-T7)")
     ap.add_argument("--all", action="store_true",
-                    help="import every run listed in ARCHIVE_RUNS")
+                    help="import every run, including the experiment cells")
     ap.add_argument("--run", action="append", default=[],
                     help="import only the named run key (repeatable)")
     ap.add_argument("--source", type=Path,
@@ -525,10 +545,13 @@ def main() -> int:
         missing = keys - {r.key for r in runs}
         if missing:
             ap.error(f"unknown run key(s): {', '.join(sorted(missing))}")
+    elif args.thesis:
+        runs = [r for r in ARCHIVE_RUNS if r.key in THESIS_RUNS]
     elif args.all:
-        runs = list(ARCHIVE_RUNS)
+        # thesis-t7 repeats one titration cell under its thesis name
+        runs = [r for r in ARCHIVE_RUNS if r.key != "thesis-t7"]
     else:
-        ap.error("give --all, --run KEY, or --source PATH")
+        ap.error("give --thesis, --all, --run KEY, or --source PATH")
 
     db = Database.resolve(settings.DATABASE_URL)
     print(f"Target database: {settings.DATABASE_URL}")

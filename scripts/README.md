@@ -20,7 +20,7 @@ archives so the web application can display them without re-running BLAST.
 
 ```bash
 python -m nanopore_pipeline.db.seed_references --reset
-python scripts/import_archive_results.py --all
+python scripts/import_archive_results.py --thesis
 ```
 
 Seed the references **first**: hits are linked to reference entries by
@@ -31,7 +31,7 @@ tables; it leaves samples, hits and classifications untouched.
 Preview without writing anything:
 
 ```bash
-python scripts/import_archive_results.py --all --dry-run
+python scripts/import_archive_results.py --thesis --dry-run
 ```
 
 To populate a database other than the default, set `NANOPORE_DB_URL` for both
@@ -40,8 +40,14 @@ only the import:
 
 ```bash
 NANOPORE_DB_URL="sqlite:///$(pwd)/data/demo.db" \
-    python scripts/import_archive_results.py --all
+    python scripts/import_archive_results.py --thesis
 ```
+
+`--thesis` loads the datasets the thesis reports as samples: T1-T6 and T7 (the
+30x Unicycler titration cell, whose category counts equal the T7 report). T8
+cannot be loaded, because it survives only as JSON without alignment hits.
+`--all` also loads every experiment cell (titration, gene recovery, ABRicate).
+The sections below that count Kaggle-derived samples describe an `--all` import.
 
 Re-running is safe. A sample whose name is already present is skipped; pass
 `--replace` to delete and reload it. Import one run at a time with

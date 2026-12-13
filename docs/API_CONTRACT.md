@@ -1,4 +1,4 @@
-# API contract — Nanopore Pathogenicity Pipeline
+# API contract — Nanopore Sequence Analysis
 
 Version `1.0`. Base URL `http://localhost:8000`. All responses are JSON.
 This document is the single source of truth shared by the FastAPI backend

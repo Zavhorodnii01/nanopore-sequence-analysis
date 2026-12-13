@@ -304,17 +304,32 @@ export function reportUrl(sampleId: number, format: ReportFormat): string {
   return `${API_BASE}/samples/${String(sampleId)}/report?format=${format}`;
 }
 
-export interface SavedReport {
-  readonly sample_id: number;
-  /** Local time the report was saved, ISO 8601 without zone. */
-  readonly saved_at: string;
-  /** Same-origin path of the saved HTML report. */
-  readonly url: string;
+export interface ReportFile {
+  /** The HTML report, rendered by the server from the current results. */
+  readonly blob: Blob;
+  /** File name suggested by the server, e.g. `T1_report_2026-12-13_1421.html`. */
+  readonly filename: string;
 }
 
-/** `POST /api/samples/{id}/report`: save the report from the current results. */
-export function saveReport(sampleId: number): Promise<SavedReport> {
-  return request<SavedReport>(`/samples/${String(sampleId)}/report`, { method: 'POST' });
+/**
+ * `GET /api/samples/{id}/report?format=html`: the report rendered from the current
+ * results, returned as a file so the caller can save it on the user's computer.
+ */
+export async function fetchReportFile(sampleId: number): Promise<ReportFile> {
+  const url = reportUrl(sampleId, 'html');
+  let response: Response;
+  try {
+    response = await fetch(url, { headers: { Accept: 'text/html' } });
+  } catch (cause) {
+    throw new NetworkError(url, cause);
+  }
+  if (!response.ok) {
+    const detail = await readErrorDetail(response, response.statusText || 'Request failed');
+    throw new ApiError(response.status, detail, url);
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const match = /filename="([^"]+)"/.exec(disposition);
+  return { blob: await response.blob(), filename: match?.[1] ?? `sample_${String(sampleId)}_report.html` };
 }
 
 export interface LengthBreakdownRow {

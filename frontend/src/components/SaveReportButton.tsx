@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { reportUrl, saveReport } from '../api/client';
+import { fetchReportFile } from '../api/client';
 import { describeError } from '../api/errors';
 
 interface SaveReportButtonProps {
@@ -8,15 +8,28 @@ interface SaveReportButtonProps {
   readonly className?: string;
 }
 
+interface Saved {
+  readonly filename: string;
+  readonly url: string;
+}
+
 /**
- * Saves the sample report from the current results, then opens the saved file in a
- * new tab. The tab is opened on the click itself (before the request finishes) so that
- * the browser does not treat it as an unrequested pop-up.
+ * Builds the report from the current results, saves it on this computer (the
+ * browser's download folder) and opens that same file in a new tab.
+ *
+ * The tab is opened on the click itself, before the report arrives, so that the
+ * browser does not block it as an unrequested pop-up.
  */
 export function SaveReportButton({ sampleId, className = 'btn btn--small' }: SaveReportButtonProps): ReactElement {
   const [saving, setSaving] = useState(false);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Saved | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const urlRef = useRef<string | null>(null);
+
+  // Release the in-memory copy when the button goes away; the downloaded file stays.
+  useEffect(() => () => {
+    if (urlRef.current !== null) URL.revokeObjectURL(urlRef.current);
+  }, []);
 
   const save = async (): Promise<void> => {
     const tab = window.open('', '_blank');
@@ -27,13 +40,20 @@ export function SaveReportButton({ sampleId, className = 'btn btn--small' }: Sav
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveReport(sampleId);
-      setSavedAt(saved.saved_at);
-      if (tab !== null) {
-        tab.location.href = saved.url;
-      } else {
-        window.open(saved.url, '_blank', 'noopener');
-      }
+      const report = await fetchReportFile(sampleId);
+      if (urlRef.current !== null) URL.revokeObjectURL(urlRef.current);
+      const url = URL.createObjectURL(report.blob);
+      urlRef.current = url;
+
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = report.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      if (tab !== null) tab.location.href = url;
+      setSaved({ filename: report.filename, url });
     } catch (cause) {
       tab?.close();
       setError(describeError(cause));
@@ -47,10 +67,11 @@ export function SaveReportButton({ sampleId, className = 'btn btn--small' }: Sav
       <button type="button" className={className} disabled={saving} onClick={() => { void save(); }}>
         {saving ? 'Saving…' : 'Save report'}
       </button>
-      {savedAt !== null && !saving ? (
-        <a className="small" href={reportUrl(sampleId, 'html')} target="_blank" rel="noreferrer">
-          Saved {savedAt.slice(11, 16)} · open
-        </a>
+      {saved !== null && !saving ? (
+        <span className="small muted">
+          Saved to this computer as <span className="mono">{saved.filename}</span> ·{' '}
+          <a href={saved.url} target="_blank" rel="noreferrer">open</a>
+        </span>
       ) : null}
       {error !== null ? <span role="alert" className="small save-report__error">{error}</span> : null}
     </span>

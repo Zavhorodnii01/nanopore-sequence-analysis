@@ -12,7 +12,7 @@ vi.mock('../api/client', () => ({
   runWorkflow: (...args: unknown[]) => api.run(...args),
   getWorkflowAssemblyDecision: (...args: unknown[]) => api.preview(...args),
   reportUrl: (id: number) => `/api/samples/${id}/report`,
-  saveReport: vi.fn(),
+  fetchReportFile: vi.fn(),
 }));
 const empty = { workflow_id: 'wf1', sample_id: 1, status: 'idle', stage: null, error: null, statistics: null, assembly: null, alignment: null };
 const withStats = { ...empty, stage: 'statistics', statistics: { total_records: 4, total_bases: 8000, mean_length: 2000, n50: 2200, mean_gc_content: 50, detected_format: 'fasta', mean_quality: null } };

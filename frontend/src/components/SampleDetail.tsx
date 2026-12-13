@@ -390,7 +390,7 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
 
         <WorkflowPanel key={sampleId} sampleId={sampleId} onResult={onSelectResult ?? (() => {})} collapsedByDefault={staged !== undefined} />
         {isPartial ? <p className="muted small">This is a partial or incomplete workflow result. A combined classification and report are unavailable.</p> : null}
-        <p className="muted small">The sample profile below shows this sample's stored results; Save report writes them to a file and opens it. Open the result sample from a completed workflow to inspect that workflow's output.</p>
+        <p className="muted small">The sample profile below shows this sample's stored results; Save report saves them as a file on this computer and opens it. Open the result sample from a completed workflow to inspect that workflow's output.</p>
         <details>
         <summary className="small">Previous analysis form</summary>
         <fieldset className="run-box" disabled={submitting || polling.polling}>

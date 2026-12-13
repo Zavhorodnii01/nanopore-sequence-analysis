@@ -36,7 +36,7 @@ vi.mock('../api/client', () => ({
   getJob: (...args: unknown[]) => mockGetJob(...args),
   getAssemblyDecision: (...args: unknown[]) => mockGetAssemblyDecision(...args),
   reportUrl: (id: number) => `/api/samples/${id}/report`,
-  saveReport: vi.fn(),
+  fetchReportFile: vi.fn(),
 }));
 
 describe('SampleDetail', () => {

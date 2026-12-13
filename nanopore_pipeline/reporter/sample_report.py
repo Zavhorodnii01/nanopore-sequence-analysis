@@ -1,9 +1,10 @@
 """Saved sample report: one self-contained HTML page built from the live results.
 
-The web interface saves this report on request (``POST /api/samples/{id}/report``)
-and then opens the saved file. It is built from the same classification the sample
-page shows (``get_classification``), so the score, the categories and the genes in
-the file match the page at the moment of saving. The page carries its save time,
+``GET /api/samples/{id}/report`` renders this report on request and sends it as a
+download, so it is saved on the computer of whoever clicked "Save report"; the web
+interface then opens that same file. It is built from the same classification the
+sample page shows (``get_classification``), so the score, the categories and the genes
+in the file match the page at the moment of saving. The page carries its save time,
 because it is a snapshot: a later analysis of the sample is not reflected until the
 report is saved again.
 
@@ -16,11 +17,9 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from html import escape
-from pathlib import Path
 from typing import Any, Iterable, Optional
 
 APP_NAME = "Nanopore Sequence Analysis"
-SAVED_REPORT_SUFFIX = "_saved_report.html"
 
 # Same colours as the web interface (frontend/src/styles.css, --risk-*).
 _RISK_COLOURS = {
@@ -32,10 +31,11 @@ _RISK_COLOURS = {
 _UNKNOWN_COLOURS = ("#3f4856", "#eef0f3")
 
 
-def saved_report_path(results_dir: Path, sample_name: str) -> Path:
-    """Where the saved report of a sample lives. Unsafe filename characters are replaced."""
-    safe = re.sub(r"[^A-Za-z0-9._-]", "_", sample_name).strip(".") or "sample"
-    return Path(results_dir) / f"{safe}{SAVED_REPORT_SUFFIX}"
+def report_filename(sample_name: str, saved_at: datetime) -> str:
+    """File name of the downloaded report, e.g. ``T1_report_2026-12-13_1421.html``.
+    Characters that are unsafe in file names or headers are replaced."""
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", sample_name).strip("._") or "sample"
+    return f"{safe}_report_{saved_at:%Y-%m-%d_%H%M}.html"
 
 
 def _e(value: Any) -> str:

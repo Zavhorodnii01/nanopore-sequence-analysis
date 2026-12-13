@@ -1073,69 +1073,28 @@ def get_report(sample_id: int, format: Literal["html", "json"] = "html"):
             return json.loads(candidate.read_text())
         return get_classification(sample_id)
 
-    # The report saved from the web interface (POST below) is built from the live
-    # classification and states its own save time, so it is served as it is.
-    from nanopore_pipeline.reporter.sample_report import saved_report_path
-    saved = saved_report_path(results_dir, name)
-    if saved.exists():
-        return HTMLResponse(saved.read_text(encoding="utf-8"))
-
-    for suffix in ("_risk_dashboard.html", "_profile.html"):
-        candidate = results_dir / f"{name}{suffix}"
-        if candidate.exists():
-            # Legacy artefacts are named by sample, not by run. They can survive a
-            # later failed or zero-hit run, and older dashboards used a default risk
-            # value. Make that limitation visible until reports have run provenance.
-            content = candidate.read_text()
-            warning = ('<div role="alert" style="padding:16px;background:#fff3cd;'
-                       'color:#332701;font:16px sans-serif">'
-                       '<strong>Saved report: run identity not verified.</strong> '
-                       'This file may not reflect the latest analysis. Older reports may '
-                       'show an incorrect risk score. Compare it with the sample results; '
-                       'freshness cannot be established from this file.</div>')
-            if '<body>' in content:
-                content = content.replace('<body>', '<body>' + warning, 1)
-            else:
-                content = warning + content
-            return HTMLResponse(content)
-    raise HTTPException(
-        status_code=404,
-        detail=f"No rendered report for sample {sample_id}; run the analysis first",
-    )
-
-
-@router.post("/samples/{sample_id}/report")
-def save_report(sample_id: int) -> dict:
-    """Save the sample report from the current results, then return where to open it.
-
-    The report is built from ``get_classification``, the same data the sample page
-    shows, so the saved file and the page agree at the moment of saving. Saving again
-    overwrites the previous report of the sample.
-    """
+    # The HTML report is rendered now from the live classification, the same data the
+    # sample page shows, and sent as a file download: the report is saved on the
+    # computer of whoever asked for it, not on the server. Nothing is read from disk,
+    # so an older report (e.g. a legacy Plotly dashboard from an earlier run, which
+    # could show a different score) can no longer be served.
     from datetime import datetime
 
-    from nanopore_pipeline.reporter.sample_report import render_sample_report, saved_report_path
+    from nanopore_pipeline.reporter.sample_report import render_sample_report, report_filename
 
-    classification = get_classification(sample_id)  # 404/409/400 for unusable samples
-    sample = get_sample(sample_id).model_dump()
-    decision = sample.get("assembly_decision")
+    classification = get_classification(sample_id)  # 409/400 for unusable samples
+    detail = get_sample(sample_id).model_dump()
     summary = None
-    if decision:
+    if detail.get("assembly_decision"):
         from nanopore_pipeline.assembly.selector import summarise_decision
-        summary = summarise_decision(decision)
+        summary = summarise_decision(detail["assembly_decision"])
     saved_at = datetime.now()
-    html = render_sample_report(sample, classification, saved_at, assembly_summary=summary)
-    path = saved_report_path(Path(settings.RESULTS_DIR), sample["sample_name"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(html, encoding="utf-8")
-    tmp.replace(path)  # never leave a half-written report behind
-    logger.info("Saved sample report -> %s", path)
-    return {
-        "sample_id": sample_id,
-        "saved_at": saved_at.isoformat(timespec="seconds"),
-        "url": f"/api/samples/{sample_id}/report?format=html",
-    }
+    html = render_sample_report(detail, classification, saved_at, assembly_summary=summary)
+    filename = report_filename(name, saved_at)
+    return HTMLResponse(html, headers={
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Cache-Control": "no-store",
+    })
 
 from nanopore_pipeline.api.staged_workflow import router as staged_workflow_router
 

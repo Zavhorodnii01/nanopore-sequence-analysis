@@ -179,12 +179,13 @@ section { background:var(--panel); border:1px solid var(--rule); border-radius:1
   padding: 20px 22px; margin-bottom: 16px; box-shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.08); }
 h2 { font-size: 16px; margin: 0 0 12px; }
 h3 { font-size: 14px; margin: 18px 0 8px; color: var(--soft); }
-.score { display:grid; grid-template-columns: 220px 1fr; gap: 24px; align-items:center; }
+.score { display:grid; grid-template-columns: 240px 1fr; gap: 24px; align-items:center; }
 .score__number { font-size: 56px; font-weight: 700; line-height: 1; }
 .score__number small { font-size: 20px; color: var(--faint); font-weight: 500; }
 .bar { height: 10px; background: #e3e6eb; border-radius: 999px; overflow:hidden; margin-top: 12px; }
 .bar > span { display:block; height:100%; border-radius:999px; }
 .scale { display:flex; justify-content:space-between; color:var(--faint); font-size:11px; margin-top:4px; }
+.bands { color:var(--faint); font-size:11px; margin:6px 0 0; }
 .stats { display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; }
 .stat { background:var(--alt); border:1px solid var(--rule); border-radius:8px; padding:10px 12px; }
 .stat__label { color:var(--soft); font-size:12px; }
@@ -204,7 +205,7 @@ td.gene { font-style: italic; font-weight: 600; }
   font-size:13px; margin: 0; }
 footer { color: var(--faint); font-size: 12px; text-align: center; margin-top: 24px; }
 .print { border:1px solid var(--rule); background:#fff; border-radius:8px; padding:7px 12px; font:inherit;
-  cursor:pointer; }
+  cursor:pointer; white-space:nowrap; }
 @media (max-width: 760px) { .score, .two { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, minmax(0,1fr)); } header.top { flex-direction: column; } }
 @media print { body { background:#fff; } .page { padding: 0; } section { box-shadow:none; break-inside: avoid-page; }
@@ -231,7 +232,6 @@ def render_sample_report(
     vf_genes = [g for g in genes if g.get("aro_accession") is None]
     amr_genes = [g for g in genes if g.get("aro_accession") is not None]
     categories = classification.get("categories") or []
-    last_line = classification.get("last_line_drug_classes") or []
 
     input_kind = classification.get("input_kind")
     kind_text = {"assembly": "Assembled sequence", "reads": "Sequencing reads"}.get(
@@ -251,8 +251,6 @@ def render_sample_report(
 
     assembly_html = (f'<p class="muted" style="margin:12px 0 0">{_e(assembly_summary)}</p>'
                      if assembly_summary else "")
-    last_line_html = (f'<p class="note" style="margin-top:12px">Last-line agent resistance detected: '
-                      f'{_e(", ".join(last_line))}.</p>' if last_line else "")
     saved_text = saved_at.strftime("%d %b %Y, %H:%M")
 
     return f"""<!DOCTYPE html>
@@ -285,14 +283,14 @@ def render_sample_report(
       <div>
         <div class="score__number" style="color:{fg}">{_e(score_text)} <small>/ 100</small></div>
         <div class="bar"><span style="width:{width:.1f}%;background:{fg}"></span></div>
-        <div class="scale"><span>0</span><span>{_e(_band_scale())}</span><span>100</span></div>
+        <div class="scale"><span>0</span><span>100</span></div>
+        <p class="bands">{_e(_band_scale())}</p>
       </div>
       <div>
         <h3 style="margin-top:0">Why this score</h3>
         {_list(classification.get('risk_rationale') or [])}
       </div>
     </div>
-    {last_line_html}
   </section>
 
   <section>

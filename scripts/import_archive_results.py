@@ -112,6 +112,7 @@ class ArchiveRun:
     include: list[str] = field(default_factory=list)   # empty -> all
     exclude: list[str] = field(default_factory=list)
     note: str = ""
+    rename: dict[str, str] = field(default_factory=dict)  # source -> app name
 
 
 # The archived runs worth loading, in the order they are imported.
@@ -131,7 +132,7 @@ ARCHIVE_RUNS: list[ArchiveRun] = [
     ArchiveRun(
         key="baseline",
         db=Path("data/nanopore_pipeline.db"),
-        run_label="local baseline re-run (8 threads)",
+        run_label="local baseline re-run (8 threads), NOT the thesis run",
         run_date="2026-12-06",
         include=[
             "test1_perfect_reference", "test2_simulated_nanopore",
@@ -288,9 +289,69 @@ def resolve_reference(hit: sqlite3.Row, index: dict) -> tuple[int | None, int | 
     return None, found
 
 
-# The six datasets of the thesis (T1-T6, tab:inputs). The other runs are
-# experiments (coverage series, gene recovery, tool checks), not datasets.
-THESIS_RUNS = ("baseline",)
+# The runs whose numbers the thesis reports, one app entry per input type,
+# named by what was searched (complete genome, raw reads, Unicycler or Flye).
+# Each entry reproduces its thesis table row exactly; see scripts/README.md.
+REPO_DATA = Path(__file__).resolve().parent.parent / "data"
+THESIS_MANIFEST: list[ArchiveRun] = [
+    ArchiveRun(
+        key="thesis-kaggle-main",
+        db=Path("data/phase2/2026-10-30/remote/results/data/gene_recovery/"
+                "gene_recovery_ws11.db"),
+        run_label="Kaggle main evaluation (VFDB 4,891 / CARD 6,059, word size 11)",
+        run_date="2026-10-31",
+        include=["gr_truth_ecoli_O157H7_reference", "gr_truth_mrsa_reference",
+                 "gr_test2_simulated_ecoli_unicycler", "gr_test2_simulated_ecoli_flye",
+                 "gr_test3_badread_ecoli_unicycler", "gr_test3_badread_ecoli_flye",
+                 "gr_test5_mrsa_real_sra_reads"],
+        rename={"gr_truth_ecoli_O157H7_reference": "T1_Ecoli_Sakai_complete_genome",
+                "gr_truth_mrsa_reference": "T4_MRSA252_complete_genome",
+                "gr_test2_simulated_ecoli_unicycler": "T2_simulated_Ecoli_Unicycler",
+                "gr_test2_simulated_ecoli_flye": "T2_simulated_Ecoli_Flye",
+                "gr_test3_badread_ecoli_unicycler": "T3_simulated_Ecoli_Unicycler",
+                "gr_test3_badread_ecoli_flye": "T3_simulated_Ecoli_Flye",
+                "gr_test5_mrsa_real_sra_reads": "T5_real_MRSA_raw_reads"},
+        note="Rows of tab:annotation and tab:gene_recovery.",
+    ),
+    ArchiveRun(
+        key="thesis-kaggle-check",
+        db=Path("data/t5t6-settings-check-2026-12-06/check.db"),
+        run_label="Kaggle supplementary check of the T5/T6 assemblies",
+        run_date="2026-12-06",
+        include=["t5_flye_isolate", "t6_flye_meta", "validate_t6_unicycler"],
+        rename={"t5_flye_isolate": "T5_real_MRSA_Flye",
+                "t6_flye_meta": "T6_mixture_Flye",
+                "validate_t6_unicycler": "T6_mixture_Unicycler"},
+        note="Rows T5, T6 Unicycler and T6 Flye of tab:annotation (sec:suppl_check).",
+    ),
+    ArchiveRun(
+        key="thesis-reads-fasta",
+        db=Path("output/audit-2026-12-08/checks/c1-fastq-as-blast-query/project/"
+                "data/nanopore_pipeline.db"),
+        run_label="Raw-read search with the reads converted to FASTA (Mac)",
+        run_date="2026-12-08",
+        include=["audit_t2_as_fasta", "audit_t3_as_fasta"],
+        rename={"audit_t2_as_fasta": "T2_simulated_Ecoli_raw_reads",
+                "audit_t3_as_fasta": "T3_simulated_Ecoli_raw_reads"},
+        note=("Reads rows of tab:gene_recovery. The Kaggle run passed these FASTQ "
+              "files to BLAST unconverted (137 and 301 detections); this corrected "
+              "search gives the 309 and 318 the thesis reports."),
+    ),
+    ArchiveRun(
+        key="thesis-background",
+        db=REPO_DATA / "thesis_runs" / "background_genomes_ws11.db",
+        run_label="Gene search on four non-pathogenic genomes (Kaggle snapshot, word size 11, Mac)",
+        run_date="2026-12-13",
+        include=["test8_background_pputida_KT2440", "test8_background_bsubtilis_168",
+                 "test8_background_llactis_MG1363", "test8_background_ccrescentus_CB15"],
+        rename={"test8_background_pputida_KT2440": "Harmless_Pputida_KT2440_complete_genome",
+                "test8_background_bsubtilis_168": "Harmless_Bsubtilis_168_complete_genome",
+                "test8_background_llactis_MG1363": "Harmless_Lcremoris_MG1363_complete_genome",
+                "test8_background_ccrescentus_CB15": "Harmless_Ccrescentus_CB15_complete_genome"},
+        note=("Rows of tab:background. Kaggle kept only summaries for these genomes, "
+              "so the search was repeated; created by scripts/search_genomes.py."),
+    ),
+]
 
 
 def provenance_with_import(raw: str | None, run: ArchiveRun,
@@ -349,7 +410,7 @@ def import_run(run: ArchiveRun, session, index: dict, *,
                 report["skipped"].append((original_name, "excluded as duplicate"))
                 continue
 
-            target_name = f"{run.prefix}{original_name}"
+            target_name = run.rename.get(original_name, f"{run.prefix}{original_name}")
             if "/" in target_name:
                 report["skipped"].append((original_name, "name contains '/'"))
                 continue
@@ -498,7 +559,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--thesis", action="store_true",
-                    help="import only the six thesis datasets (T1-T6)")
+                    help="import the runs the thesis reports (THESIS_MANIFEST)")
     ap.add_argument("--all", action="store_true",
                     help="import every run, including the experiment cells")
     ap.add_argument("--run", action="append", default=[],
@@ -528,12 +589,12 @@ def main() -> int:
             prefix=args.prefix, include=args.include, exclude=args.exclude)]
     elif args.run:
         keys = set(args.run)
-        runs = [r for r in ARCHIVE_RUNS if r.key in keys]
+        runs = [r for r in ARCHIVE_RUNS + THESIS_MANIFEST if r.key in keys]
         missing = keys - {r.key for r in runs}
         if missing:
             ap.error(f"unknown run key(s): {', '.join(sorted(missing))}")
     elif args.thesis:
-        runs = [r for r in ARCHIVE_RUNS if r.key in THESIS_RUNS]
+        runs = list(THESIS_MANIFEST)
     elif args.all:
         runs = list(ARCHIVE_RUNS)
     else:

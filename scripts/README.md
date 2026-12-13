@@ -43,9 +43,24 @@ NANOPORE_DB_URL="sqlite:///$(pwd)/data/demo.db" \
     python scripts/import_archive_results.py --thesis
 ```
 
-`--thesis` loads the six datasets of the thesis, T1-T6. `--all` also loads every
-experiment run (titration, gene recovery, ABRicate). The sections below that
-count Kaggle-derived samples describe an `--all` import.
+`--thesis` loads the 16 runs the thesis reports, named by what was searched
+(`THESIS_MANIFEST`). Load them into a database seeded with the **30 October 2026
+snapshot** (VFDB 4,891 / CARD 6,059), the references those runs used:
+
+| App entry | Source | Thesis table |
+|---|---|---|
+| T1, T4 complete genomes; T2, T3 Unicycler and Flye; T5 raw reads | Kaggle main evaluation, 31 Oct (`gene_recovery_ws11.db`) | tab:annotation, tab:gene_recovery |
+| T5 Flye; T6 Unicycler; T6 Flye | Kaggle supplementary check, 6 Dec (`t5t6-settings-check-2026-12-06/check.db`) | tab:annotation |
+| T2, T3 raw reads | corrected search, reads converted to FASTA, 8 Dec | tab:gene_recovery |
+| Four non-pathogenic genomes | `scripts/search_genomes.py`, 13 Dec (`data/thesis_runs/background_genomes_ws11.db`) | tab:background |
+
+On 13 Dec 2026 every entry reproduced every number its thesis row states.
+Not loaded because the thesis does not report them: T5 Unicycler (failed),
+T6 raw reads (never run), T7. The Kaggle T2/T3 raw-read rows (137, 301) are
+not used: that run passed FASTQ files to BLAST unconverted.
+
+`--all` loads the experiment runs (titration, gene recovery, ABRicate) instead.
+The sections below that count Kaggle-derived samples describe an `--all` import.
 
 Re-running is safe. A sample whose name is already present is skipped; pass
 `--replace` to delete and reload it. Import one run at a time with

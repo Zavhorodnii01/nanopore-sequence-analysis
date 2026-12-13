@@ -1404,6 +1404,9 @@ table.data td.id {
 .landing__table {
   table-layout: fixed;
   width: 100%;
+  /* Below this width the risk column cannot hold a badge ("SCORE: CRITICAL" does not wrap), so the
+     table scrolls sideways inside .table-scroll instead of the badge running into the next column. */
+  min-width: 760px;
 }
 
 .landing__table td,
@@ -1412,13 +1415,14 @@ table.data td.id {
   overflow-wrap: anywhere;
 }
 
-/* Same column widths in every day group: sample, source, organism, reads, risk, time. */
-.landing__table th:nth-child(1) { width: 27%; }
-.landing__table th:nth-child(2) { width: 17%; }
-.landing__table th:nth-child(3) { width: 16%; }
-.landing__table th:nth-child(4) { width: 12%; }
-.landing__table th:nth-child(5) { width: 16%; }
-.landing__table th:nth-child(6) { width: 12%; }
+/* Same column widths in every day group: sample, source, organism, reads, risk, time.
+   The risk column holds the longest badge at the table's minimum width. */
+.landing__table th:nth-child(1) { width: 26%; }
+.landing__table th:nth-child(2) { width: 14%; }
+.landing__table th:nth-child(3) { width: 13%; }
+.landing__table th:nth-child(4) { width: 11%; }
+.landing__table th:nth-child(5) { width: 22%; }
+.landing__table th:nth-child(6) { width: 14%; }
 
 .landing__open {
   background: none;

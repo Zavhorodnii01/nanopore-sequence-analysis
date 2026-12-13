@@ -43,7 +43,7 @@ it('opens a selected sample from the sidebar and hides the upload page', async (
   await user.click(sample);
   expect(await screen.findByRole('heading', { name: sampleDetailFixture.sample_name })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Upload sample' })).not.toBeInTheDocument();
-  expect(screen.getByText('Analysis steps')).toBeInTheDocument();
+  expect(await screen.findByText('Run a new analysis of this file')).toBeInTheDocument();
 });
 
 function stubThreeSamples(compareCalls: string[]): void {

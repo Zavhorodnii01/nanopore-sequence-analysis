@@ -290,7 +290,25 @@ def _sample_or_404(session, sample_id: int) -> Sample:
     return sample
 
 
+def _failure(sample: Sample) -> Optional[dict]:
+    """The recorded failure of a sample's analysis, if it failed before the search.
+
+    A failed sample is listed (so the failure is visible) but has no hits, profile,
+    score or report: empty hits must never be shown as a Low result.
+    """
+    failure = (sample.provenance or {}).get('failure')
+    return failure if isinstance(failure, dict) else None
+
+
+def _reject_failed(sample: Sample) -> None:
+    failure = _failure(sample)
+    if failure is not None:
+        raise HTTPException(status_code=409, detail='This analysis failed before the gene search, '
+                            'so it has no results: ' + str(failure.get('message', 'no reason recorded')))
+
+
 def _require_complete_search(sample: Sample) -> dict:
+    _reject_failed(sample)
     staged = (sample.provenance or {}).get('staged_workflow') or {}
     if staged and not (staged.get('run_virulence') and staged.get('run_amr')):
         raise HTTPException(status_code=409, detail='Both VFDB and CARD must be searched for a combined classification or report.')
@@ -534,9 +552,9 @@ def get_sample(sample_id: int) -> SampleDetailOut:
                .filter(AlignmentHit.sample_id == sample_id,
                        AlignmentHit.hit_type == "AMR").count())
         staged = (s.provenance or {}).get('staged_workflow') or {}
-        if staged and not staged.get('run_virulence'):
+        if (staged and not staged.get('run_virulence')) or _failure(s) is not None:
             vf = None
-        if staged and not staged.get('run_amr'):
+        if (staged and not staged.get('run_amr')) or _failure(s) is not None:
             amr = None
         return SampleDetailOut(
             id=s.id, sample_name=s.sample_name, file_path=s.file_path,
@@ -927,6 +945,7 @@ def get_hits(
     session = _session()
     try:
         sample = _sample_or_404(session, sample_id)
+        _reject_failed(sample)
         staged = (sample.provenance or {}).get('staged_workflow') or {}
         if staged and not staged.get('run_virulence' if type == 'virulence' else 'run_amr'):
             raise HTTPException(status_code=409, detail='This database was not searched in this workflow.')

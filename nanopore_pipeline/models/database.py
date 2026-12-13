@@ -1,5 +1,5 @@
 """
-SQLAlchemy ORM models for the Nanopore Pathogenicity Pipeline.
+SQLAlchemy ORM models for the Nanopore Sequence Analysis.
 Stores VFDB/CARD reference entries, sample metadata, alignment hits,
 and classification results.
 """

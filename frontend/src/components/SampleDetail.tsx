@@ -5,10 +5,10 @@ import {
   getClassification,
   getHits,
   getSample,
-  reportUrl,
   startAnalysis,
 } from '../api/client';
 import { describeError } from '../api/errors';
+import { SaveReportButton } from './SaveReportButton';
 import { useAsyncResource } from '../hooks/useAsyncResource';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useJobPolling } from '../hooks/useJobPolling';
@@ -275,14 +275,7 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
             // No badge until the sample has loaded: "Not analysed" would be a guess.
             <RiskBadge level={isPartial ? null : detail.risk_level} size="md" />
           ) : null}
-          {!isPartial ? <a
-            className="btn btn--small"
-            href={reportUrl(sampleId, 'html')}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Previously saved report
-          </a> : null}
+          {!isPartial && classificationData !== null ? <SaveReportButton sampleId={sampleId} /> : null}
         </div>
       </div>
 
@@ -410,7 +403,7 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
 
         <WorkflowPanel key={sampleId} sampleId={sampleId} onResult={onSelectResult ?? (() => {})} collapsedByDefault={staged !== undefined || hasResults} hasResults={hasResults} />
         {isPartial && failure === undefined ? <p className="muted small">This is a partial or incomplete workflow result. A combined classification and report are unavailable.</p> : null}
-        <p className="muted small">The sample profile below and the previously saved report are historical sample results. Open the result sample from a completed workflow to inspect that workflow's output.</p>
+        <p className="muted small">The sample profile below shows this sample's stored results; Save report saves them as a file on this computer and opens it. Open the result sample from a completed workflow to inspect that workflow's output.</p>
         <details>
         <summary className="small">Previous analysis form</summary>
         <fieldset className="run-box" disabled={submitting || polling.polling}>

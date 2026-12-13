@@ -79,7 +79,7 @@ export function App(): ReactElement {
           </svg>
         </span>
         <div className="brand__text">
-          <h1 className="app__title">Nanopore Pathogenicity Pipeline</h1>
+          <h1 className="app__title">Nanopore Sequence Analysis</h1>
           <span className="app__subtitle">
             Virulence (VFDB) and antimicrobial resistance (CARD / ARO) readout
           </span>

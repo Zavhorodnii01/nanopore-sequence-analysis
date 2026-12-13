@@ -910,7 +910,7 @@ class PathogenicityReporter:
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Nanopore Pathogenicity Pipeline — Comparison Report</title>
+  <title>Nanopore Sequence Analysis — Comparison Report</title>
   <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
@@ -985,7 +985,7 @@ class PathogenicityReporter:
 </head>
 <body>
 <div class="header">
-  <h1>Nanopore Pathogenicity Pipeline — Performance Report</h1>
+  <h1>Nanopore Sequence Analysis — Performance Report</h1>
   <p>{n}-Way Comparison</p>
 </div>
 <div class="container">

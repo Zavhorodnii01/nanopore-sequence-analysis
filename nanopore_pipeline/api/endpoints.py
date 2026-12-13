@@ -192,7 +192,7 @@ class PipelineRunOut(BaseModel):
 # keeps a stable JSON URL; the richer contract probe is GET /api/health.
 @app.get("/healthz", tags=["health"])
 async def root():
-    return {"status": "ok", "service": "Nanopore Pathogenicity Pipeline", "version": "0.2.0"}
+    return {"status": "ok", "service": "Nanopore Sequence Analysis", "version": "0.2.0"}
 
 
 # ── Full pipeline (single endpoint) ──────────────────────────────────────────

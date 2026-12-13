@@ -1073,6 +1073,13 @@ def get_report(sample_id: int, format: Literal["html", "json"] = "html"):
             return json.loads(candidate.read_text())
         return get_classification(sample_id)
 
+    # The report saved from the web interface (POST below) is built from the live
+    # classification and states its own save time, so it is served as it is.
+    from nanopore_pipeline.reporter.sample_report import saved_report_path
+    saved = saved_report_path(results_dir, name)
+    if saved.exists():
+        return HTMLResponse(saved.read_text(encoding="utf-8"))
+
     for suffix in ("_risk_dashboard.html", "_profile.html"):
         candidate = results_dir / f"{name}{suffix}"
         if candidate.exists():
@@ -1096,6 +1103,39 @@ def get_report(sample_id: int, format: Literal["html", "json"] = "html"):
         detail=f"No rendered report for sample {sample_id}; run the analysis first",
     )
 
+
+@router.post("/samples/{sample_id}/report")
+def save_report(sample_id: int) -> dict:
+    """Save the sample report from the current results, then return where to open it.
+
+    The report is built from ``get_classification``, the same data the sample page
+    shows, so the saved file and the page agree at the moment of saving. Saving again
+    overwrites the previous report of the sample.
+    """
+    from datetime import datetime
+
+    from nanopore_pipeline.reporter.sample_report import render_sample_report, saved_report_path
+
+    classification = get_classification(sample_id)  # 404/409/400 for unusable samples
+    sample = get_sample(sample_id).model_dump()
+    decision = sample.get("assembly_decision")
+    summary = None
+    if decision:
+        from nanopore_pipeline.assembly.selector import summarise_decision
+        summary = summarise_decision(decision)
+    saved_at = datetime.now()
+    html = render_sample_report(sample, classification, saved_at, assembly_summary=summary)
+    path = saved_report_path(Path(settings.RESULTS_DIR), sample["sample_name"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(html, encoding="utf-8")
+    tmp.replace(path)  # never leave a half-written report behind
+    logger.info("Saved sample report -> %s", path)
+    return {
+        "sample_id": sample_id,
+        "saved_at": saved_at.isoformat(timespec="seconds"),
+        "url": f"/api/samples/{sample_id}/report?format=html",
+    }
 
 from nanopore_pipeline.api.staged_workflow import router as staged_workflow_router
 

@@ -36,6 +36,7 @@ vi.mock('../api/client', () => ({
   getJob: (...args: unknown[]) => mockGetJob(...args),
   getAssemblyDecision: (...args: unknown[]) => mockGetAssemblyDecision(...args),
   reportUrl: (id: number) => `/api/samples/${id}/report`,
+  saveReport: vi.fn(),
 }));
 
 describe('SampleDetail', () => {
@@ -89,7 +90,7 @@ describe('SampleDetail', () => {
     render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
     expect(await screen.findByText('Not searched')).toBeInTheDocument();
     expect(screen.getByText(/combined classification and report are unavailable/)).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Previously saved report' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save report' })).not.toBeInTheDocument();
     expect(mockGetClassification).not.toHaveBeenCalled();
   });
 

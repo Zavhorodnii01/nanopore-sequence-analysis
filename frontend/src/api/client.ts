@@ -304,6 +304,19 @@ export function reportUrl(sampleId: number, format: ReportFormat): string {
   return `${API_BASE}/samples/${String(sampleId)}/report?format=${format}`;
 }
 
+export interface SavedReport {
+  readonly sample_id: number;
+  /** Local time the report was saved, ISO 8601 without zone. */
+  readonly saved_at: string;
+  /** Same-origin path of the saved HTML report. */
+  readonly url: string;
+}
+
+/** `POST /api/samples/{id}/report`: save the report from the current results. */
+export function saveReport(sampleId: number): Promise<SavedReport> {
+  return request<SavedReport>(`/samples/${String(sampleId)}/report`, { method: 'POST' });
+}
+
 export interface LengthBreakdownRow {
   readonly min_length: number;
   readonly reads: number;

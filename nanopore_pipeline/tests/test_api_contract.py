@@ -669,3 +669,27 @@ class TestLegacyRoutesStillExecute:
         payload = json.loads(export.read_text())
         assert payload["abundance_interpretable"] is False, (
             "assembled input must be disclosed as having uninterpretable abundance")
+
+
+def test_failed_analysis_is_listed_but_never_scored(client):
+    """A run that failed before the search is shown with its reason, never as Low."""
+    from nanopore_pipeline.api import endpoints
+    _, b = client.sample_ids
+    session = endpoints._database.session()
+    try:
+        session.get(Sample, b).provenance = {"failure": {
+            "stage": "assembly", "tool": "Unicycler",
+            "message": "miniasm built no assembly"}}
+        session.commit()
+    finally:
+        session.close()
+    items = {i["id"]: i for i in client.get("/api/samples").json()}
+    assert items[b]["risk_level"] is None
+    detail = client.get(f"/api/samples/{b}").json()
+    assert detail["provenance"]["failure"]["tool"] == "Unicycler"
+    assert detail["hit_counts"] == {"virulence": None, "amr": None}
+    for path in (f"/api/samples/{b}/classification", f"/api/samples/{b}/hits?type=virulence",
+                 f"/api/samples/{b}/report", f"/api/compare?sample_ids={client.sample_ids[0]},{b}"):
+        r = client.get(path)
+        assert r.status_code == 409, path
+        assert "miniasm built no assembly" in r.json()["detail"]

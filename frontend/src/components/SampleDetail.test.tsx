@@ -93,6 +93,20 @@ describe('SampleDetail', () => {
     expect(mockGetClassification).not.toHaveBeenCalled();
   });
 
+  it('shows why a failed analysis has no results and never fetches a score or hits', async () => {
+    mockGetSample.mockResolvedValue({ ...sampleDetailFixture,
+      hit_counts: { virulence: null, amr: null }, risk_level: null,
+      provenance: { failure: { stage: 'assembly', tool: 'Unicycler',
+        message: 'miniasm built no assembly from the filtered reads.', source: 'Kaggle run, 31 Oct 2026' } } });
+    render(<SampleDetail sampleId={1} onAnalysisComplete={vi.fn()} />);
+    expect(await screen.findByText('Analysis failed at the assembly step (Unicycler)')).toBeInTheDocument();
+    expect(screen.getByText('miniasm built no assembly from the filtered reads.')).toBeInTheDocument();
+    expect(screen.getAllByText('Not analysed').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('link', { name: 'Previously saved report' })).not.toBeInTheDocument();
+    expect(mockGetClassification).not.toHaveBeenCalled();
+    expect(mockGetHits).not.toHaveBeenCalled();
+  });
+
   it('shows durable workflow inputs and effective thresholds in provenance', async () => {
     mockGetSample.mockResolvedValue({ ...sampleDetailFixture,
       provenance: { staged_workflow: { status: 'complete', run_virulence: true, run_amr: true,

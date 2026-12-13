@@ -88,6 +88,15 @@ describe('WorkflowPanel', () => {
     await user.click(screen.getByRole('heading', { name: 'Analysis steps' }));
     expect(details.open).toBe(true);
   });
+  it('names the steps a new analysis when the sample already has results', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<WorkflowPanel sampleId={5} onResult={vi.fn()} collapsedByDefault hasResults />);
+    expect((container.querySelector('details') as HTMLDetailsElement).open).toBe(false);
+    await user.click(screen.getByRole('heading', { name: 'Run a new analysis of this file' }));
+    expect(screen.getByText(/This sample already has results/)).toBeInTheDocument();
+    expect(screen.queryByText('Not yet calculated in this workflow.')).not.toBeInTheDocument();
+    expect(screen.getByText(/Not run in this new analysis/)).toBeInTheDocument();
+  });
   it('keeps the steps open for a source sample', () => {
     const { container } = render(<WorkflowPanel sampleId={5} onResult={vi.fn()} />);
     expect((container.querySelector('details') as HTMLDetailsElement).open).toBe(true);

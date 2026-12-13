@@ -354,6 +354,73 @@ THESIS_MANIFEST: list[ArchiveRun] = [
 ]
 
 
+# Runs the thesis reports as FAILED: they get a listed sample with the reason and no
+# results, so the app shows "Not analysed" instead of hiding the failure. The input
+# statistics are copied from an archive sample of the same input file; the reason
+# restates the run's own log (every number below is in that log or its input file).
+@dataclass
+class FailedRun:
+    name: str
+    stats_db: Path           # archive database holding a sample of the same input
+    stats_sample: str
+    stage: str
+    tool: str
+    message: str
+    source: str
+    run_started: datetime    # from the run's own log
+
+
+THESIS_FAILED_RUNS: list[FailedRun] = [
+    FailedRun(
+        name="T5_real_MRSA_Unicycler",
+        stats_db=Path("data/t5t6-settings-check-2026-12-06/check.db"),
+        stats_sample="t5_flye_isolate",
+        stage="assembly",
+        tool="Unicycler v0.5.1",
+        message=("Unicycler built no assembly, so no gene search was run. After the "
+                 "1,000 bp length filter, 1,725 of the 5,000 reads were left "
+                 "(4,356,911 bp, about 1.5x of the 2.9 Mb MRSA252 genome). Its miniasm "
+                 "step found 3,489 read overlaps but returned an empty assembly "
+                 "(\"miniasm assembly failed\"). The T5 results come from the Flye "
+                 "assembly and the raw reads."),
+        source=("Kaggle main evaluation, 31 Oct 2026, 4 threads: "
+                "data/assemblies_compare/test5_mrsa_real_sra/unicycler/unicycler.log. "
+                "Reported in the thesis as \"Unicycler failed\" (tab:assembly)."),
+        run_started=datetime(2026, 10, 31, 0, 4, 44),   # "Starting Unicycler" line
+    ),
+]
+
+
+def add_failed_run(run: FailedRun, session, *, dry_run: bool, replace: bool) -> str:
+    """Register one failed run as a sample with no hits and a recorded failure."""
+    existing = session.query(Sample).filter(Sample.sample_name == run.name).one_or_none()
+    if existing is not None:
+        if not replace:
+            return "already present"
+        if not dry_run:
+            session.delete(existing)
+            session.flush()
+    conn = open_readonly(ARCHIVE_ROOT / run.stats_db)
+    try:
+        src = conn.execute("SELECT * FROM samples WHERE sample_name = ?",
+                           (run.stats_sample,)).fetchone()
+    finally:
+        conn.close()
+    if src is None:
+        return f"input statistics sample {run.stats_sample} not found"
+    if not dry_run:
+        session.add(Sample(
+            sample_name=run.name, file_path=src["file_path"],
+            description=f"{run.tool} failed at the {run.stage} step",
+            total_reads=src["total_reads"], total_bases=src["total_bases"],
+            mean_read_length=src["mean_read_length"], n50=src["n50"],
+            mean_gc_content=src["mean_gc_content"], source_format=src["source_format"],
+            created_at=run.run_started,
+            provenance={"failure": {"stage": run.stage, "tool": run.tool,
+                                    "message": run.message, "source": run.source}}))
+    return "added (failed run, no results)"
+
+
 def provenance_with_import(raw: str | None, run: ArchiveRun,
                            original_name: str, db_path: Path) -> dict:
     """Keep the archive's own provenance and record where this copy came from.
@@ -627,6 +694,11 @@ def main() -> int:
                                 "skipped": [("*", "database not found")],
                                 "unresolved_hits": 0, "hits": 0,
                                 "classifications": 0, "evaluations": 0})
+        failed = []
+        if args.thesis:
+            for run in THESIS_FAILED_RUNS:
+                failed.append((run.name, add_failed_run(run, session, dry_run=args.dry_run,
+                                                        replace=args.replace)))
         annotated = []
         if not args.dry_run:
             session.flush()
@@ -647,6 +719,8 @@ def main() -> int:
                   f"to a reference entry")
         total_unresolved += rep["unresolved_hits"]
 
+    for name, outcome in failed:
+        print(f"  x {name}: {outcome}")
     print(f"\n{total_samples} samples imported, "
           f"{sum(r['hits'] for r in reports)} alignment hits, "
           f"{sum(r['classifications'] for r in reports)} classification rows, "

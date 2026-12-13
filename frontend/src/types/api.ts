@@ -99,6 +99,9 @@ export interface SampleProvenance {
     readonly sample_composition?: string | null; readonly genome_size_bp?: number | null;
     readonly min_identity?: number | null; readonly min_coverage?: number | null;
     readonly effective_min_identity?: number | null; readonly effective_min_coverage?: number | null };
+  /** Set when the analysis stopped before the gene search: there are no results. */
+  readonly failure?: { readonly stage: string; readonly tool: string; readonly message: string;
+    readonly source?: string };
 }
 
 /** `hit_counts` block of `GET /api/samples/{sample_id}`. */

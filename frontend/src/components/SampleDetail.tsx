@@ -126,7 +126,14 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
   );
   const sample = useAsyncResource(sampleLoader);
   const staged = sample.data?.id === sampleId ? sample.data.provenance?.staged_workflow : undefined;
-  const isPartial = staged !== undefined && (!staged.run_virulence || !staged.run_amr || staged.status !== 'complete');
+  // An analysis that failed before the gene search (for example an assembler that built
+  // nothing) is listed with its reason, but has no hits, profile, score or report.
+  const failure = sample.data?.id === sampleId ? sample.data.provenance?.failure : undefined;
+  const isPartial = failure !== undefined
+    || (staged !== undefined && (!staged.run_virulence || !staged.run_amr || staged.status !== 'complete'));
+  // A stored risk level means the sample was classified: its own results are on this page.
+  const hasResults = sample.data?.id === sampleId && !isPartial
+    && sample.data.risk_level !== null && sample.data.risk_level !== undefined;
 
   const classificationLoader = useMemo(() => {
     // Uploaded samples have no statistics until analysis. Classifying their empty
@@ -141,12 +148,13 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
   const classification = useAsyncResource(classificationLoader);
 
   const hitsLoader = useMemo(() => {
-    if (sampleId === null) {
+    // Wait for the sample: a failed analysis has no hits to page through.
+    if (sampleId === null || sample.data?.id !== sampleId || failure !== undefined) {
       return null;
     }
     return (signal: AbortSignal) =>
       getHits(sampleId, hitType, HIT_PAGE_SIZE, hitOffset, signal);
-  }, [sampleId, hitType, hitOffset]);
+  }, [sampleId, hitType, hitOffset, failure, sample.data?.id]);
   const hits = useAsyncResource(hitsLoader);
 
   const handleSettled = useCallback(
@@ -282,6 +290,11 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
         {sample.error !== null ? (
           <ErrorNotice title="Could not load sample" message={sample.error} onRetry={sample.reload} />
         ) : null}
+        {failure !== undefined ? (
+          <ErrorNotice title={`Analysis failed at the ${failure.stage} step (${failure.tool})`} message={failure.message}>
+            {failure.source !== undefined ? <p className="notice__body muted small">{failure.source}</p> : null}
+          </ErrorNotice>
+        ) : null}
         {(sample.loading && detail === null) ||
         (classificationLoader !== null && classification.loading && classificationData === null) ? (
           <LoadingBlock
@@ -395,8 +408,8 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
           </>
         ) : null}
 
-        <WorkflowPanel key={sampleId} sampleId={sampleId} onResult={onSelectResult ?? (() => {})} collapsedByDefault={staged !== undefined} />
-        {isPartial ? <p className="muted small">This is a partial or incomplete workflow result. A combined classification and report are unavailable.</p> : null}
+        <WorkflowPanel key={sampleId} sampleId={sampleId} onResult={onSelectResult ?? (() => {})} collapsedByDefault={staged !== undefined || hasResults} hasResults={hasResults} />
+        {isPartial && failure === undefined ? <p className="muted small">This is a partial or incomplete workflow result. A combined classification and report are unavailable.</p> : null}
         <p className="muted small">The sample profile below and the previously saved report are historical sample results. Open the result sample from a completed workflow to inspect that workflow's output.</p>
         <details>
         <summary className="small">Previous analysis form</summary>

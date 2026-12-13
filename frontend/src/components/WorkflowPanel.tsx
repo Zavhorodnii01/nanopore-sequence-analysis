@@ -22,12 +22,18 @@ interface Props {
    * instead of showing "Not yet calculated" and "Run statistics first". The user can open them.
    */
   readonly collapsedByDefault?: boolean;
+  /**
+   * The sample already has results (a score and a profile). The steps then start a
+   * separate new analysis of the same file, and the wording must not suggest that the
+   * sample itself is uncalculated.
+   */
+  readonly hasResults?: boolean;
 }
 
 type Action = 'statistics' | 'assembly' | 'alignment' | 'all';
 
 /** Ordered, run-specific analysis. The server owns continuous execution. */
-export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }: Props): ReactElement {
+export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false, hasResults = false }: Props): ReactElement {
   const storageKey = `nanopore-workflow-${String(sampleId)}`;
   const [workflow, setWorkflow] = useState<WorkflowState | null>(null);
   const [workflowId, setWorkflowId] = useState<string | null>(() => sessionStorage.getItem(storageKey));
@@ -149,8 +155,9 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
 
   return <section className="workflow" aria-labelledby="workflow-title">
     <details open={open} onToggle={(event) => { setOpen(event.currentTarget.open); }}>
-    <summary className="workflow__summary"><h3 id="workflow-title">Analysis steps</h3></summary>
+    <summary className="workflow__summary"><h3 id="workflow-title">{hasResults ? 'Run a new analysis of this file' : 'Analysis steps'}</h3></summary>
     <div className="workflow__body">
+    {hasResults ? <p className="muted small">This sample already has results, shown on this page. The steps below analyse the same file again and save the outcome as a new result sample; the results shown here do not change.</p> : null}
     <p className="muted small">Run each step and review its result, or configure the steps and run them in order. Each workflow has its own results.</p>
     <p className="muted small">The workflow is kept while this server is running. Restarting the server removes its step state.</p>
     <div className="workflow__step">
@@ -164,7 +171,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
         {workflow.statistics.median_length !== undefined ? <><br />Median length {formatInteger(workflow.statistics.median_length)} bp · shortest {formatInteger(workflow.statistics.min_length)} bp · longest {formatInteger(workflow.statistics.max_length)} bp</> : null}
         {workflow.statistics.expected_error_rate !== undefined ? <ReadAccuracy errorRate={workflow.statistics.expected_error_rate} format={workflow.statistics.detected_format} /> : null}
         {workflow.statistics.length_breakdown ? <LengthTable rows={workflow.statistics.length_breakdown} totalReads={workflow.statistics.total_records} totalBases={workflow.statistics.total_bases} /> : null}
-      </div> : stageRunning('statistics') ? null : <p className="muted small">Not yet calculated in this workflow.</p>}
+      </div> : stageRunning('statistics') ? null : <p className="muted small">{hasResults ? 'Not run in this new analysis. The saved statistics of this sample are shown at the top of the page.' : 'Not run yet.'}</p>}
     </div>
     <div className="workflow__step">
       <h4>2. Assembly</h4>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import { createWorkflow, getWorkflow, getWorkflowAssemblyDecision, reportUrl, runWorkflow, startWorkflowStage } from '../api/client';
+import { createWorkflow, getWorkflow, getWorkflowAssemblyDecision, runWorkflow, startWorkflowStage } from '../api/client';
+import { SaveReportButton } from './SaveReportButton';
 import type { WorkflowState } from '../api/client';
 import { describeError } from '../api/errors';
 import type { Assembler, SampleComposition } from '../types/api';
@@ -227,7 +228,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false }
         {workflow.alignment.notice ? <p>{workflow.alignment.notice}</p> : null}
         {workflow.alignment.virulence_hits === null || workflow.alignment.amr_hits === null ? <p>Partial search: a combined classification and report are not available.</p> : null}
         <div className="row">{workflow.alignment.virulence_hits !== null && workflow.alignment.amr_hits !== null ? <button type="button" className="btn btn--small" onClick={() => onResult(workflow.alignment!.result_sample_id)}>Open result sample</button> : null}
-        {workflow.alignment.report_path ? <a className="btn btn--small" href={reportUrl(workflow.alignment.result_sample_id, 'html')} target="_blank" rel="noreferrer">Open report</a> : null}</div></div> : null}
+        {workflow.alignment.virulence_hits !== null && workflow.alignment.amr_hits !== null ? <SaveReportButton sampleId={workflow.alignment.result_sample_id} /> : null}</div></div> : null}
     </div>
     <div className="workflow__actions">
       <label className="field"><span>Name of the result sample (optional)</span>

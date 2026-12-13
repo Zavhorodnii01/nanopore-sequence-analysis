@@ -1,4 +1,4 @@
-# Frontend — Nanopore Pathogenicity Pipeline
+# Frontend — Nanopore Sequence Analysis
 
 React 18 + TypeScript (strict) + Vite client for the FastAPI backend described in
 [`docs/API_CONTRACT.md`](../docs/API_CONTRACT.md) (contract version `1.0`).

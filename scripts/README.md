@@ -43,11 +43,9 @@ NANOPORE_DB_URL="sqlite:///$(pwd)/data/demo.db" \
     python scripts/import_archive_results.py --thesis
 ```
 
-`--thesis` loads the datasets the thesis reports as samples: T1-T6 and T7 (the
-30x Unicycler titration cell, whose category counts equal the T7 report). T8
-cannot be loaded, because it survives only as JSON without alignment hits.
-`--all` also loads every experiment cell (titration, gene recovery, ABRicate).
-The sections below that count Kaggle-derived samples describe an `--all` import.
+`--thesis` loads the six datasets of the thesis, T1-T6. `--all` also loads every
+experiment run (titration, gene recovery, ABRicate). The sections below that
+count Kaggle-derived samples describe an `--all` import.
 
 Re-running is safe. A sample whose name is already present is skipped; pass
 `--replace` to delete and reload it. Import one run at a time with

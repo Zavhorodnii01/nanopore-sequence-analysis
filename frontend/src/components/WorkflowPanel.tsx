@@ -44,6 +44,8 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false, 
   // the server reports the running stage.
   const [pending, setPending] = useState<Action | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The button pressed last: its problem is shown next to it, not at the end of the long form.
+  const [lastAction, setLastAction] = useState<Action | null>(null);
   const [assembler, setAssembler] = useState<Assembler>('none');
   const [composition, setComposition] = useState<SampleComposition | ''>('');
   const [genomeMb, setGenomeMb] = useState('');
@@ -65,6 +67,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false, 
     setWorkflow(null);
     setWorkflowId(sessionStorage.getItem(storageKey));
     setError(null);
+    setLastAction(null);
   }, [storageKey]);
 
   useEffect(() => {
@@ -129,6 +132,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false, 
 
   const launch = async (action: Action): Promise<void> => {
     setError(null);
+    setLastAction(action);
     setBusy(true);
     setPending(action);
     try {
@@ -154,6 +158,11 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false, 
     }
   };
 
+  const problems = <>
+    {workflow?.status === 'failed' ? <ErrorNotice title="Workflow stopped" message={workflow.error ?? 'The step failed.'} /> : null}
+    {error ? <ErrorNotice title="Could not run workflow" message={error} /> : null}
+  </>;
+
   return <section className="workflow" aria-labelledby="workflow-title">
     <details open={open} onToggle={(event) => { setOpen(event.currentTarget.open); }}>
     <summary className="workflow__summary"><h3 id="workflow-title">{hasResults ? 'Run a new analysis of this file' : 'Analysis steps'}</h3></summary>
@@ -165,6 +174,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false, 
       <h4>1. Read statistics</h4>
       <p className="muted small">Count reads and bases, and measure lengths, N50 and GC content. This does not identify the organism.</p>
       <button type="button" className="btn" disabled={running} onClick={() => { void launch('statistics'); }}>Run read statistics</button>
+      {lastAction === 'statistics' ? problems : null}
       {stageRunning('statistics') ? <LoadingBlock label="read statistics" text="Calculating read statistics…" prominent /> : null}
       {workflow?.statistics ? <div className="workflow__result" role="status">
         <strong>Statistics for this workflow</strong><br />
@@ -210,6 +220,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false, 
         {previewEligible && previewCurrent && preview.data?.decision.selected_tool_available === false ? <p role="alert">The recommended assembler is not available. Choose an installed method or no assembly.</p> : null}
       </div> : null}
       <button type="button" className="btn" disabled={running || !workflow?.statistics || !!workflow.assembly || !!autoError || !!settingsError || previewBlocked || workflow.status === 'failed'} onClick={() => { void launch('assembly'); }}>Run assembly step</button>
+      {lastAction === 'assembly' ? problems : null}
       {stageRunning('assembly') ? <LoadingBlock label="assembly" text="Running the assembly step…" prominent /> : null}
       {!workflow?.statistics ? <p className="muted small">Run statistics first.</p> : null}
       {workflow?.assembly ? <AssemblyDecisionView decision={workflow.assembly} title="Assembly decision and outcome" outcomeLabel="Alignment input" /> : null}
@@ -229,6 +240,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false, 
       <label className="field"><span>Minimum gene coverage (%)</span><input type="number" min="0" max="100" value={coverage} disabled={running} onChange={(event) => setCoverage(Number(event.target.value))} /></label></div>
       {alignmentError ? <p role="status" className="small">{alignmentError}</p> : null}
       <button type="button" className="btn" disabled={running || !workflow?.assembly || !!workflow.alignment || !!alignmentError || workflow.status === 'failed'} onClick={() => { void launch('alignment'); }}>Run BLASTN alignment</button>
+      {lastAction === 'alignment' ? problems : null}
       {stageRunning('alignment') ? <LoadingBlock label="alignment" text="Running the BLASTN alignment…" prominent /> : null}
       {!workflow?.assembly ? <p className="muted small">Complete the assembly step first, including choosing no assembly.</p> : null}
       {workflow?.alignment ? <div className="workflow__result"><strong>Alignment completed</strong><br />Searched: {workflow.alignment.searched}. VFDB hits: {workflow.alignment.virulence_hits ?? 'Not searched'}; CARD hits: {workflow.alignment.amr_hits ?? 'Not searched'}.
@@ -243,8 +255,7 @@ export function WorkflowPanel({ sampleId, onResult, collapsedByDefault = false, 
       <button type="button" className="btn btn--primary" disabled={running || !!autoError || !!settingsError || !!alignmentError} onClick={() => { void launch('all'); }}>Run all three steps</button>
       <span className="muted small">Starts a new workflow: statistics → assembly choice → BLASTN and report.</span></div>
     {workflow?.status === 'running' || busy ? <p role="status">Running {workflow?.stage ?? 'workflow'}… The next step waits for this one to finish.</p> : null}
-    {workflow?.status === 'failed' ? <ErrorNotice title="Workflow stopped" message={workflow.error ?? 'The step failed.'} /> : null}
-    {error ? <ErrorNotice title="Could not run workflow" message={error} /> : null}
+    {lastAction === null || lastAction === 'all' ? problems : null}
     </div>
     </details>
   </section>;

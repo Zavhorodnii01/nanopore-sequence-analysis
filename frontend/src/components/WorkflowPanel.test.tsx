@@ -36,6 +36,18 @@ describe('WorkflowPanel', () => {
     await waitFor(() => expect(api.stage).toHaveBeenCalledWith('wf1', 'assembly', { assembler: 'none' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Run BLASTN alignment' })).toBeEnabled());
   });
+  it('shows a refused request in the step whose button was pressed', async () => {
+    const user = userEvent.setup();
+    api.create.mockRejectedValue(new Error('The input file of this sample is not on this computer.'));
+    render(<WorkflowPanel sampleId={1} onResult={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Run read statistics' }));
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent('The input file of this sample is not on this computer.');
+    expect(notice.closest('.workflow__step')).toHaveTextContent('1. Read statistics');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Run all three steps' }));
+    await waitFor(() => expect(screen.getByRole('alert').closest('.workflow__step')).toBeNull());
+  });
   it('starts a single server-owned continuous workflow with chosen options', async () => {
     const user = userEvent.setup();
     api.run.mockResolvedValue({ ...empty, status: 'running', stage: 'statistics' });

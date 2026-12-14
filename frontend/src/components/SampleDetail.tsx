@@ -400,6 +400,11 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
                     {detail.provenance.staged_workflow.sample_composition ? <><dt>Declared sample type</dt><dd>{detail.provenance.staged_workflow.sample_composition}</dd></> : null}
                     {detail.provenance.staged_workflow.genome_size_bp != null ? <><dt>Expected genome size</dt><dd>{formatBases(detail.provenance.staged_workflow.genome_size_bp)}</dd></> : null}
                   </>
+                ) : detail.provenance?.archive_import ? (
+                  <>
+                    <dt>Provenance</dt>
+                    <dd>Results loaded from a finished run: {detail.provenance.archive_import.run_label ?? 'run not named'}{detail.provenance.archive_import.run_date ? `, ${detail.provenance.archive_import.run_date}` : ''}</dd>
+                  </>
                 ) : (
                   <>
                     <dt>Provenance</dt>

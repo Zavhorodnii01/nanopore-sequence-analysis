@@ -444,7 +444,9 @@ def create_workflow(sample_id: int, request: Optional[CreateWorkflowRequest] = N
     finally:
         session.close()
     if path is None or not path.is_file():
-        raise HTTPException(status_code=400, detail='Sample input file is not readable.')
+        raise HTTPException(status_code=400, detail=(
+            'The input file of this sample is not on this computer, so no new analysis can start. '
+            'The saved results are not affected. To analyse the file here, upload it as a new sample.'))
     workflow_id = str(uuid4())
     name = result_name or f'workflow_{sample_id}_{workflow_id.replace("-", "")}'
     w = Workflow(workflow_id, sample_id, path, _fingerprint(path),

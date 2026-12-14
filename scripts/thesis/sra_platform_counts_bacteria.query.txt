@@ -1,0 +1,4 @@
+NCBI E-utilities esearch, db=sra, retrieved 2026-10-23
+term template: <PLATFORM>[Platform] AND "bacteria"[Organism] AND <YEAR>/01/01:<YEAR>/12/31[PDAT]
+platforms: ['ILLUMINA', 'OXFORD_NANOPORE', 'PACBIO_SMRT']
+PDAT = publication (release) date of the SRA record. Counts are SRA experiments.

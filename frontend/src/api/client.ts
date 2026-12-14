@@ -17,6 +17,7 @@ import type {
   HitType,
   JobState,
   ReportFormat,
+  ReportPage,
   ReportJson,
   Sample,
   SampleComposition,
@@ -302,6 +303,11 @@ export function getReportJson(sampleId: number, signal?: AbortSignal): Promise<R
 /** Absolute-ish URL for `GET /api/samples/{sample_id}/report`, for links and new tabs. */
 export function reportUrl(sampleId: number, format: ReportFormat): string {
   return `${API_BASE}/samples/${String(sampleId)}/report?format=${format}`;
+}
+
+/** Address of one interactive report page, drawn by the server from the current results. */
+export function reportPageUrl(sampleId: number, page: ReportPage): string {
+  return `${reportUrl(sampleId, 'html')}&page=${page}`;
 }
 
 export interface ReportFile {

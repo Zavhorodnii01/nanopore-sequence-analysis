@@ -113,6 +113,7 @@ class ArchiveRun:
     exclude: list[str] = field(default_factory=list)
     note: str = ""
     rename: dict[str, str] = field(default_factory=dict)  # source -> app name
+    thresholds: dict | None = None   # filters the stored hits passed, if known
 
 
 # The archived runs worth loading, in the order they are imported.
@@ -446,6 +447,9 @@ def provenance_with_import(raw: str | None, run: ArchiveRun,
         "note": run.note or None,
         "importer": "scripts/import_archive_results.py",
     }
+    if run.thresholds is not None:
+        provenance["search_thresholds"] = {"VF": dict(run.thresholds),
+                                           "AMR": dict(run.thresholds)}
     return provenance
 
 
@@ -566,6 +570,39 @@ def import_run(run: ArchiveRun, session, index: dict, *,
     return report
 
 
+# The filters applied by the runs the thesis reports. The archived databases do not
+# store them. Each of these runs called the pipeline without its own thresholds, so it
+# used config/settings.py, which holds these three values in the code bundle uploaded
+# for the Kaggle runs (30 Oct 2026; also used by the checks of 6 and 8 Dec) and in
+# every later revision (the search of 13 Dec). They are written out here, not read from
+# the current settings, so a later change of the settings cannot rewrite the record.
+THESIS_THRESHOLDS = {"min_identity": 70.0, "min_gene_coverage": 60.0, "max_evalue": 1e-10}
+for _run in THESIS_MANIFEST:
+    _run.thresholds = THESIS_THRESHOLDS
+
+
+def record_thresholds(session, *, dry_run: bool) -> list[str]:
+    """Add the known filters to samples of the thesis runs imported before they were kept.
+
+    Samples searched again in the app already carry the filters of that newer search
+    and are left alone.
+    """
+    known = {(run.run_label, source): run.thresholds
+             for run in THESIS_MANIFEST for source in run.include}
+    updated = []
+    for sample in session.query(Sample).order_by(Sample.id):
+        provenance = dict(sample.provenance or {})
+        record = provenance.get("archive_import") or {}
+        thresholds = known.get((record.get("run_label"), record.get("original_sample_name")))
+        if thresholds is None or provenance.get("search_thresholds"):
+            continue
+        if not dry_run:
+            provenance["search_thresholds"] = {"VF": dict(thresholds), "AMR": dict(thresholds)}
+            sample.provenance = provenance
+        updated.append(sample.sample_name)
+    return updated
+
+
 UNRESOLVED_CAVEAT = (
     "CAVEAT: {n} retained hit(s) covering {g} gene(s) in this sample cannot be "
     "resolved against the seeded reference tables, because this run used a later "
@@ -640,9 +677,22 @@ def main() -> int:
     ap.add_argument("--exclude", action="append", default=[])
     ap.add_argument("--replace", action="store_true",
                     help="replace samples already present under the same name")
+    ap.add_argument("--record-thresholds", action="store_true",
+                    help="only add the known search thresholds to thesis runs already imported")
     ap.add_argument("--dry-run", action="store_true",
                     help="report what would be imported without writing")
     args = ap.parse_args()
+
+    if args.record_thresholds:
+        with Database.resolve(settings.DATABASE_URL).session() as session:
+            names = record_thresholds(session, dry_run=args.dry_run)
+            if not args.dry_run:
+                session.commit()
+        print(f"Target database: {settings.DATABASE_URL}")
+        print(f"Thresholds {'would be ' if args.dry_run else ''}recorded for {len(names)} sample(s):")
+        for name in names:
+            print(f"  {name}")
+        return 0
 
     if args.source:
         # An explicit --source is resolved against the filesystem root, so the

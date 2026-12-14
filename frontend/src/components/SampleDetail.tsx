@@ -8,6 +8,7 @@ import {
   startAnalysis,
 } from '../api/client';
 import { describeError } from '../api/errors';
+import { ReportPageLinks } from './ReportPageLinks';
 import { SaveReportButton } from './SaveReportButton';
 import { useAsyncResource } from '../hooks/useAsyncResource';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
@@ -294,6 +295,15 @@ export function SampleDetail({ sampleId, onAnalysisComplete, onSelectResult }: S
             label="sample"
             text={detail === null ? 'Loading sample…' : 'Loading virulence and resistance results…'}
             prominent
+          />
+        ) : null}
+
+        {detail !== null && classificationData !== null ? (
+          <ReportPageLinks
+            sampleId={sampleId}
+            categoryCount={classificationData.categories.length}
+            virulenceHits={detail.hit_counts.virulence ?? 0}
+            amrHits={detail.hit_counts.amr ?? 0}
           />
         ) : null}
 

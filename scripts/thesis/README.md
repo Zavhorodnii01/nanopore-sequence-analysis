@@ -4,7 +4,10 @@ This folder holds the analysis scripts that turned saved run outputs into thesis
 figures. The table below maps every results table and figure of the thesis to the code that
 produced it, including code that lives elsewhere in this repository.
 
-No data is stored in the repository. Every script takes its input folders and output files as
+No sequence data or run output is stored in the repository. The only data files are two small
+records that the thesis names: `sra_platform_counts_bacteria.csv` in this folder (the SRA counts
+behind `fig:sra` and `tab:sra`, with the query in `sra_platform_counts_bacteria.query.txt`) and
+`data/downloads/DRR198813/PROVENANCE.txt` (download date and MD5 check of dataset D1). Every script takes its input folders and output files as
 arguments; none of them writes next to its inputs. Run them from the repository root with the
 project's Python (3.10 or later). The scripts in `gene_completeness/` and `cutoff_scatter.py` use
 the standard library only and can run under `python3 -I`.

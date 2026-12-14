@@ -1,0 +1,2 @@
+2026-10-16 DRR198813 (PRJDB9013, SAMD00194143, E. coli O157 Sakai, MinION) download started; expected md5 43317b9cbb87bdc836b6e10120ab88ae, 8087181406 bytes
+2026-10-16 download complete, md5 verified

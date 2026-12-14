@@ -106,6 +106,8 @@ export interface SampleProvenance {
     readonly sample_composition?: string | null; readonly genome_size_bp?: number | null;
     readonly min_identity?: number | null; readonly min_coverage?: number | null;
     readonly effective_min_identity?: number | null; readonly effective_min_coverage?: number | null };
+  /** Set for results loaded from a finished run (`scripts/import_archive_results.py`). */
+  readonly archive_import?: { readonly run_label?: string; readonly run_date?: string };
   /** Set when the analysis stopped before the gene search: there are no results. */
   readonly failure?: { readonly stage: string; readonly tool: string; readonly message: string;
     readonly source?: string };

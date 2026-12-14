@@ -12,6 +12,7 @@ Uses Plotly for interactive charts and Matplotlib/Seaborn for static exports.
 from __future__ import annotations
 
 import json
+import textwrap
 from pathlib import Path
 from typing import Optional
 
@@ -44,6 +45,11 @@ SOURCE_COLOURS = {
     "VFDB": "#1f77b4",
     "CARD": "#ff7f0e",
 }
+
+
+def _wrap(text: str, width: int = 150) -> list[str]:
+    """Break text into lines; Plotly annotations do not wrap."""
+    return textwrap.wrap(text, width, break_long_words=False, break_on_hyphens=False) or [""]
 
 
 class PathogenicityReporter:
@@ -121,9 +127,11 @@ class PathogenicityReporter:
                          "reference gene regardless of copy number.")
 
         fig.update_layout(
-            title=(f"Detected virulence and resistance determinants: {sample_name}<br>"
-                   f"<sub>{subtitle}</sub>"),
+            title=dict(text=(f"Detected virulence and resistance determinants: {sample_name}<br>"
+                             f"<sub>{subtitle}</sub>"),
+                       yref="container", y=1, yanchor="top", pad=dict(t=20)),
             height=max(400, len(categories) * 40 + 200),
+            margin=dict(t=125),   # room for the subtitle above the panel titles
             showlegend=False,
         )
 
@@ -293,6 +301,7 @@ class PathogenicityReporter:
 
         fig.add_trace(
             go.Table(
+                columnwidth=[2.4, 0.8, 0.7, 0.7, 1, 1.1, 1.3],
                 header=dict(values=["Category", "Source", "Genes", "Hits",
                                     "Mean identity %", "Gene coverage %",
                                     "reads/kb/Gb"]),
@@ -312,36 +321,36 @@ class PathogenicityReporter:
 
         # The rationale and caveats are part of the result, not decoration: a score
         # without the reasons behind it is not interpretable.
-        annotation = ""
-        if risk is not None:
-            reasons = "<br>".join(f"• {r}" for r in getattr(risk, "rationale", []))
-            caveats = "<br>".join(f"• {c}" for c in getattr(risk, "caveats", []))
-            annotation = (f"<b>Why this score</b><br>{reasons or '• no evidence above threshold'}"
-                          f"<br><br><b>Limitations</b><br>{caveats}")
+        blocks: list[list[str]] = []
         if assembly_decision is not None:
             from nanopore_pipeline.assembly.selector import summarise_decision
-            # Plotly annotations do not wrap, so break the line at about 150 characters.
-            words, lines, line = summarise_decision(assembly_decision).split(), [], ""
-            for word in words:
-                if line and len(line) + len(word) > 150:
-                    lines.append(line)
-                    line = ""
-                line = f"{line} {word}".strip()
-            lines.append(line)
-            annotation = "<br>".join(lines) + (f"<br><br>{annotation}" if annotation else "")
+            blocks.append(_wrap(summarise_decision(assembly_decision)))
+        if risk is not None:
+            reasons = [line for r in getattr(risk, "rationale", []) for line in _wrap(f"• {r}")]
+            caveats = [line for c in getattr(risk, "caveats", []) for line in _wrap(f"• {c}")]
+            blocks.append(["<b>Why this score</b>", *(reasons or ["• no evidence above threshold"])])
+            blocks.append(["<b>Limitations</b>", *caveats])
         if not abundance_interpretable:
-            annotation += ("<br><br>Abundance cannot be interpreted for this searched input. "
-                           "If assembled, genes absent from the assembly may still be present "
-                           "in the sample.")
+            blocks.append(_wrap("Abundance cannot be interpreted for this searched input. "
+                                "If assembled, genes absent from the assembly may still be present "
+                                "in the sample."))
+        text = [line for i, block in enumerate(blocks) for line in ([""] if i else []) + block]
 
+        # The table gets the height of all its rows, so none is hidden behind a scroll
+        # bar, and the text gets its own space below, so it cannot cover the gauge.
+        top, gauge_height = 90, 320
+        plot_height = max(gauge_height, 60 + 42 * len(profiles))
+        bottom = 40 + 16 * len(text)
+        fig.data[0].domain.y = [1 - gauge_height / plot_height, 1]
         fig.update_layout(
             title=f"Composite score assessment: {sample_name}",
-            height=560 + (120 if annotation else 0),
-            margin=dict(b=140 if annotation else 60),
+            height=top + plot_height + bottom,
+            margin=dict(t=top, b=bottom),
             annotations=list(fig.layout.annotations) + ([dict(
-                text=annotation, showarrow=False, xref="paper", yref="paper",
-                x=0, y=-0.28, align="left", xanchor="left", font=dict(size=11),
-            )] if annotation else []),
+                text="<br>".join(text), showarrow=False, xref="paper", yref="paper",
+                x=0, y=0, yshift=-15, align="left", xanchor="left", yanchor="top",
+                font=dict(size=11),
+            )] if text else []),
         )
 
         if save_html:

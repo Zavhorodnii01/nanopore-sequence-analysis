@@ -38,6 +38,13 @@ export type CategorySource = 'VFDB' | 'CARD';
 /** `format` query parameter of `GET /api/samples/{sample_id}/report`. */
 export type ReportFormat = 'html' | 'json';
 
+/** `page` query parameter of `GET /api/samples/{sample_id}/report`. */
+export type ReportPage =
+  | 'risk_dashboard'
+  | 'profile'
+  | 'vf_alignment_quality'
+  | 'amr_alignment_quality';
+
 /** Error envelope: `{"detail": "<message>"}`. */
 export interface ApiErrorBody {
   readonly detail: string;

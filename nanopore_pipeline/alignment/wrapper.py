@@ -320,6 +320,7 @@ class AlignmentWrapper:
         sample_id: int,
         hit_type: str,  # "VF" or "AMR"
         replace: bool = True,
+        thresholds: dict | None = None,
     ) -> int:
         """Persist BLAST hits for one sample.
 
@@ -333,6 +334,11 @@ class AlignmentWrapper:
 
         Pass ``replace=False`` only to deliberately append to an existing
         alignment set (e.g. streaming a sample in chunks).
+
+        ``thresholds`` are the filters the hits passed (min_identity,
+        min_gene_coverage, max_evalue). They are written to the sample's provenance
+        in the same commit that removes the previous hits, so a report can state
+        what was applied and can never show the thresholds of an earlier search.
         """
         session = self._session()
         count = 0
@@ -343,6 +349,7 @@ class AlignmentWrapper:
                 session.query(AlignmentHit).filter_by(
                     sample_id=sample_id, hit_type=hit_type
                 ).delete()
+                self._record_thresholds(session, sample_id, hit_type, thresholds)
                 session.commit()
             for h in hits:
                 # Coordinate spans, not alignment length: a gapped alignment must
@@ -437,6 +444,25 @@ class AlignmentWrapper:
             session.close()
         return count
 
+    @staticmethod
+    def _record_thresholds(session, sample_id: int, hit_type: str,
+                           thresholds: dict | None) -> None:
+        """Set (or, when unknown, remove) the recorded filters of one hit set."""
+        sample = session.get(Sample, sample_id)
+        if sample is None:
+            return
+        provenance = dict(sample.provenance or {})
+        recorded = dict(provenance.get("search_thresholds") or {})
+        recorded.pop(hit_type, None)
+        if thresholds is not None:
+            recorded[hit_type] = dict(thresholds)
+        if recorded:
+            provenance["search_thresholds"] = recorded
+        else:
+            provenance.pop("search_thresholds", None)
+        if provenance != (sample.provenance or {}):
+            sample.provenance = provenance
+
     # ── High-level: align sample against a DB ─────────────────────────────
 
     def align_sample(
@@ -479,13 +505,19 @@ class AlignmentWrapper:
         raw_hits = self.parse_blast6(result_file)
         # None means "use the settings default", so an unspecified threshold keeps the
         # run reproducible from settings alone.
+        thresholds = {
+            "min_identity": (settings.BLAST_MIN_IDENTITY if min_identity is None
+                             else min_identity),
+            "min_gene_coverage": (settings.BLAST_MIN_GENE_COVERAGE if min_coverage is None
+                                  else min_coverage),
+            "max_evalue": settings.BLAST_EVALUE,
+        }
         filtered = self.filter_hits(
             raw_hits,
-            min_identity=(settings.BLAST_MIN_IDENTITY if min_identity is None
-                          else min_identity),
-            min_coverage=(settings.BLAST_MIN_GENE_COVERAGE if min_coverage is None
-                          else min_coverage),
+            min_identity=thresholds["min_identity"],
+            min_coverage=thresholds["min_gene_coverage"],
+            max_evalue=thresholds["max_evalue"],
         )
         best_hits = self.select_best_hits(filtered)
-        count = self.store_hits(best_hits, sample_id, hit_type)
+        count = self.store_hits(best_hits, sample_id, hit_type, thresholds=thresholds)
         return count, best_hits

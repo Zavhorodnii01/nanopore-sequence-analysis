@@ -1465,6 +1465,10 @@ label.sample-list__row {
   cursor: pointer;
 }
 
+/* Links to the interactive report pages (sample page). */
+.report-pages { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.report-pages__label { color: var(--ink-soft, inherit); font-size: 13px; }
+
 /* Save report (sample header and workflow result). */
 .save-report { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .save-report__error { color: var(--risk-critical); }

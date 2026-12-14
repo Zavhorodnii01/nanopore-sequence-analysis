@@ -907,13 +907,32 @@ def get_job(job_id: str) -> JobOut:
     return JobOut(**job.as_dict())
 
 
-@router.get("/samples/{sample_id}/classification", response_model=SampleClassificationOut)
-def get_classification(sample_id: int) -> dict:
+def _searched_contigs(sample: Sample) -> bool:
+    """Whether the stored hits come from contigs assembled from this sample's reads.
+
+    The read statistics then describe the reads, not what was searched, so they cannot
+    reveal the assembly: a result stored outside the staged workflow (a command-line or
+    imported run) is recognised by its recorded assembly.
+    """
+    staged = (sample.provenance or {}).get('staged_workflow') or {}
+    if staged:
+        return staged.get('searched') == 'contigs'
+    return ((sample.assembly_status or '').endswith('success')   # flye_success, unicycler_success, success
+            and bool(sample.assembly_contigs))
+
+
+def _classify_live(sample_id: int):
+    """``(classification, searched assembled contigs)`` computed now from the stored hits.
+
+    The one source of the sample page, the saved report and the report pages, so
+    they cannot show different scores. Nothing is persisted.
+    """
     from nanopore_pipeline.api.endpoints import _get_classifier
     session = _session()
     try:
         sample = _sample_or_404(session, sample_id)
         staged = _require_complete_search(sample)
+        contigs = _searched_contigs(sample)
         if not staged:
             from nanopore_pipeline.models.database import ClassificationResult
             has_hits = session.query(AlignmentHit).filter_by(sample_id=sample_id).first() is not None
@@ -923,15 +942,21 @@ def get_classification(sample_id: int) -> dict:
     finally:
         session.close()
     try:
-        result = _get_classifier().classify_sample(sample_id, persist=False).as_dict()
-        if staged.get('searched') == 'contigs':
-            result['input_kind'] = 'assembly'
-            result['abundance_interpretable'] = False
-            result['caveats'].append('Searched assembled contigs; abundance is not interpretable and genes missing from the assembly may still be present in the original sample.')
-        return result
+        return _get_classifier().classify_sample(sample_id, persist=False), contigs
     except ValueError as exc:
         # e.g. read statistics absent — a precondition failure, not a server fault.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/samples/{sample_id}/classification", response_model=SampleClassificationOut)
+def get_classification(sample_id: int) -> dict:
+    classification, contigs = _classify_live(sample_id)
+    result = classification.as_dict()
+    if contigs:
+        result['input_kind'] = 'assembly'
+        result['abundance_interpretable'] = False
+        result['caveats'].append('Searched assembled contigs; abundance is not interpretable and genes missing from the assembly may still be present in the original sample.')
+    return result
 
 
 @router.get("/samples/{sample_id}/hits", response_model=HitsPageOut)
@@ -1015,8 +1040,8 @@ def compare(sample_ids: str = Query(..., description="Comma-separated sample ids
         samples = []
         kinds = []
         for s in rows:
-            staged = _require_complete_search(s)
-            kind = ('assembly' if staged.get('searched') == 'contigs' else
+            _require_complete_search(s)
+            kind = ('assembly' if _searched_contigs(s) else
                     classify_input(s.total_reads, s.mean_read_length, s.n50))
             kinds.append(kind)
             samples.append({"id": s.id, "name": s.sample_name, "input_kind": kind})
@@ -1074,8 +1099,86 @@ def get_aro(aro_accession: str) -> AROOut:
         session.close()
 
 
+def _search_thresholds(provenance: Optional[dict], hit_type: str) -> dict:
+    """Filters recorded for one hit set; a value that was not recorded is ``None``.
+
+    The current settings are never used as a stand-in: they may differ from what an
+    earlier or imported search applied, and the page then says "not supplied".
+    """
+    provenance = provenance or {}
+    recorded = (provenance.get("search_thresholds") or {}).get(hit_type)
+    if recorded is None:
+        # Workflow results saved before thresholds were recorded with the hits.
+        staged = provenance.get("staged_workflow") or {}
+        recorded = {"min_identity": staged.get("effective_min_identity"),
+                    "min_gene_coverage": staged.get("effective_min_coverage")}
+    return {"pident_cutoff": recorded.get("min_identity"),
+            "min_gene_coverage": recorded.get("min_gene_coverage"),
+            "max_evalue": recorded.get("max_evalue")}
+
+
+ReportPage = Literal["risk_dashboard", "profile", "vf_alignment_quality", "amr_alignment_quality"]
+
+
+def _report_page(sample_id: int, page: str) -> HTMLResponse:
+    """One of the pipeline's interactive report pages, opened in the browser.
+
+    The same four pages the reporting step writes to the results folder, but drawn
+    now from the stored hits. The saved files are neither read nor written, so a
+    page always agrees with the score on the sample page.
+    """
+    from html import escape
+
+    from nanopore_pipeline.api.endpoints import _get_reporter
+
+    classification, contigs = _classify_live(sample_id)
+    reporter = _get_reporter()
+    session = _session()
+    try:
+        sample = session.get(Sample, sample_id)
+        name, provenance = sample.sample_name, sample.provenance
+        hits = []
+        if page.endswith("_alignment_quality"):
+            hit_type = "VF" if page.startswith("vf") else "AMR"
+            hits = [{"pident": pident, "bitscore": bitscore} for pident, bitscore in
+                    session.query(AlignmentHit.percent_identity, AlignmentHit.bitscore)
+                    .filter_by(sample_id=sample_id, hit_type=hit_type)
+                    .order_by(AlignmentHit.id)]
+    finally:
+        session.close()
+
+    interpretable = classification.input_kind == "reads" and not contigs
+    if page == "risk_dashboard":
+        title = "Composite score"
+        figure = reporter.plot_risk_dashboard(
+            classification.profiles, name, save_html=False, risk=classification.risk,
+            assembly_decision=_stored_assembly_decision(name),
+            abundance_interpretable=interpretable)
+    elif page == "profile":
+        if not classification.profiles:
+            raise HTTPException(status_code=404, detail="No gene category was detected in this sample.")
+        title = "Gene categories"
+        figure = reporter.plot_category_bar(classification.profiles, name, save_html=False,
+                                            abundance_interpretable=interpretable)
+    else:
+        if not hits:
+            raise HTTPException(status_code=404, detail=f"No {hit_type} alignment was retained for this sample.")
+        title = f"{hit_type} alignment quality"
+        figure = reporter.plot_alignment_quality(hits, name, hit_type, save_html=False,
+                                                 **_search_thresholds(provenance, hit_type))
+    html = figure.to_html(full_html=True).replace(
+        "<head>", f"<head><title>{escape(title)}: {escape(name)}</title>", 1)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/samples/{sample_id}/report")
-def get_report(sample_id: int, format: Literal["html", "json"] = "html"):
+def get_report(sample_id: int, format: Literal["html", "json"] = "html",
+               page: Optional[ReportPage] = None):
+    """The sample report as a download or, with ``page``, one interactive page to view."""
+    if page is not None:
+        if format != "html":
+            raise HTTPException(status_code=422, detail="page is available as HTML only.")
+        return _report_page(sample_id, page)
     session = _session()
     try:
         sample = _sample_or_404(session, sample_id)

@@ -295,6 +295,17 @@ the omission of the fields.
 Returns the rendered report. `format=json` returns the same data the HTML is
 built from, so the frontend can render it natively.
 
+With `page` the response is instead one interactive report page, shown in the browser
+(not a download). `page` ∈
+`risk_dashboard|profile|vf_alignment_quality|amr_alignment_quality`. These are the
+pages the pipeline's reporting step also writes to the results folder, but here they
+are drawn at request time from the stored hits: no saved file is read or written, so
+the score always equals that of `.../classification`. The alignment quality pages
+state the thresholds recorded when the hits were stored
+(`provenance.search_thresholds`); a threshold that was not recorded is shown as "not
+supplied". `404` when there is nothing to draw, `409`/`400` as for
+`.../classification`, `422` for another `page` or `format=json`.
+
 ## Staged workflow
 
 The website runs an analysis in separate steps, so the user can look at the

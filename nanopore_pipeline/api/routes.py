@@ -907,8 +907,22 @@ def get_job(job_id: str) -> JobOut:
     return JobOut(**job.as_dict())
 
 
+def _searched_contigs(sample: Sample) -> bool:
+    """Whether the stored hits come from contigs assembled from this sample's reads.
+
+    The read statistics then describe the reads, not what was searched, so they cannot
+    reveal the assembly: a result stored outside the staged workflow (a command-line or
+    imported run) is recognised by its recorded assembly.
+    """
+    staged = (sample.provenance or {}).get('staged_workflow') or {}
+    if staged:
+        return staged.get('searched') == 'contigs'
+    return ((sample.assembly_status or '').endswith('success')   # flye_success, unicycler_success, success
+            and bool(sample.assembly_contigs))
+
+
 def _classify_live(sample_id: int):
-    """``(classification, staged workflow record)`` computed now from the stored hits.
+    """``(classification, searched assembled contigs)`` computed now from the stored hits.
 
     The one source of the sample page, the saved report and the report pages, so
     they cannot show different scores. Nothing is persisted.
@@ -918,6 +932,7 @@ def _classify_live(sample_id: int):
     try:
         sample = _sample_or_404(session, sample_id)
         staged = _require_complete_search(sample)
+        contigs = _searched_contigs(sample)
         if not staged:
             from nanopore_pipeline.models.database import ClassificationResult
             has_hits = session.query(AlignmentHit).filter_by(sample_id=sample_id).first() is not None
@@ -927,7 +942,7 @@ def _classify_live(sample_id: int):
     finally:
         session.close()
     try:
-        return _get_classifier().classify_sample(sample_id, persist=False), staged
+        return _get_classifier().classify_sample(sample_id, persist=False), contigs
     except ValueError as exc:
         # e.g. read statistics absent — a precondition failure, not a server fault.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -935,9 +950,9 @@ def _classify_live(sample_id: int):
 
 @router.get("/samples/{sample_id}/classification", response_model=SampleClassificationOut)
 def get_classification(sample_id: int) -> dict:
-    classification, staged = _classify_live(sample_id)
+    classification, contigs = _classify_live(sample_id)
     result = classification.as_dict()
-    if staged.get('searched') == 'contigs':
+    if contigs:
         result['input_kind'] = 'assembly'
         result['abundance_interpretable'] = False
         result['caveats'].append('Searched assembled contigs; abundance is not interpretable and genes missing from the assembly may still be present in the original sample.')
@@ -1025,8 +1040,8 @@ def compare(sample_ids: str = Query(..., description="Comma-separated sample ids
         samples = []
         kinds = []
         for s in rows:
-            staged = _require_complete_search(s)
-            kind = ('assembly' if staged.get('searched') == 'contigs' else
+            _require_complete_search(s)
+            kind = ('assembly' if _searched_contigs(s) else
                     classify_input(s.total_reads, s.mean_read_length, s.n50))
             kinds.append(kind)
             samples.append({"id": s.id, "name": s.sample_name, "input_kind": kind})
@@ -1116,7 +1131,7 @@ def _report_page(sample_id: int, page: str) -> HTMLResponse:
 
     from nanopore_pipeline.api.endpoints import _get_reporter
 
-    classification, staged = _classify_live(sample_id)
+    classification, contigs = _classify_live(sample_id)
     reporter = _get_reporter()
     session = _session()
     try:
@@ -1132,8 +1147,7 @@ def _report_page(sample_id: int, page: str) -> HTMLResponse:
     finally:
         session.close()
 
-    interpretable = (classification.input_kind == "reads"
-                     and staged.get("searched") != "contigs")
+    interpretable = classification.input_kind == "reads" and not contigs
     if page == "risk_dashboard":
         title = "Composite score"
         figure = reporter.plot_risk_dashboard(

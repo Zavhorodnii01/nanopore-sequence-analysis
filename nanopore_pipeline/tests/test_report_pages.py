@@ -97,3 +97,27 @@ def test_search_records_its_thresholds_and_replaces_the_previous_ones(client, mo
     assert provenance["search_thresholds"]["AMR"] == {
         "min_identity": 90, "min_gene_coverage": settings.BLAST_MIN_GENE_COVERAGE,
         "max_evalue": settings.BLAST_EVALUE}
+
+
+def test_imported_assembly_result_shows_no_abundance(client):  # noqa: F811
+    """Its read statistics describe the reads, but the hits come from the contigs."""
+    from nanopore_pipeline.api import routes
+    sample_id = client.sample_ids[0]
+    session = routes._session()
+    try:
+        sample = session.get(Sample, sample_id)
+        sample.total_reads, sample.total_bases = 5000, 5_000_000
+        sample.mean_read_length, sample.n50 = 1000, 1200
+        session.commit()
+        assert client.get(f"/api/samples/{sample_id}/classification").json()["abundance_interpretable"] is True
+        sample.assembly_performed, sample.assembly_status = True, "flye_failed"
+        session.commit()
+        assert client.get(f"/api/samples/{sample_id}/classification").json()["abundance_interpretable"] is True
+        sample.assembly_status, sample.assembly_contigs = "flye_success", 12
+        session.commit()
+    finally:
+        session.close()
+    result = client.get(f"/api/samples/{sample_id}/classification").json()
+    assert (result["input_kind"], result["abundance_interpretable"]) == ("assembly", False)
+    assert "Not interpretable" in _page(client, "risk_dashboard").text
+    assert "Abundance (reads/kb" not in _page(client, "profile").text
